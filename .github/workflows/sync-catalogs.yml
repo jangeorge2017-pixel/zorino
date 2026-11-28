@@ -159,6 +159,10 @@ jobs:
           JUMIA_AFF_PREFIX: ${{ secrets.JUMIA_AFF_PREFIX }}
           NOON_AFF_TAG: ${{ secrets.NOON_AFF_TAG }}
           TEMU_AFF_TAG: ${{ secrets.TEMU_AFF_TAG }}
+          TEMU_API_URL: ${{ secrets.TEMU_API_URL || vars.TEMU_API_URL }}
+          TEMU_PROXY_URL: ${{ secrets.TEMU_PROXY_URL }}
+          SCRAPER_PROXY_URL: ${{ secrets.SCRAPER_PROXY_URL }}
+          TEMU_SCRAPER_QUERIES: "${{ vars.TEMU_SCRAPER_QUERIES || 'iPhone Case,Smart Watch,Wireless Earbuds,LED Strip Lights,Car Phone Holder,Kitchen Organizer,Backpack,Portable Blender' }}"
           CARREFOUR_AFF_TAG: ${{ secrets.CARREFOUR_AFF_TAG }}
           BTECH_AFF_TAG: ${{ secrets.BTECH_AFF_TAG }}
           ARABCLICKS_API_KEY: ${{ secrets.ARABCLICKS_API_KEY }}

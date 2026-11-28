@@ -9,6 +9,17 @@ import { GLOBAL_TIMEOUT_MS } from "@/lib/sync/timeout";
 
 const US_STORE_IDS = new Set<string>(["amazon", "walmart", "bestbuy"]);
 
+const TEMU_CATALOG_QUERIES = [
+  "iPhone Case",
+  "Smart Watch",
+  "Wireless Earbuds",
+  "LED Strip Lights",
+  "Car Phone Holder",
+  "Kitchen Organizer",
+  "Backpack",
+  "Portable Blender",
+] as const;
+
 const STORE_IDS = [
   "amazon",
   "amazon-eg",
@@ -31,6 +42,15 @@ const STORE_IDS = [
 function positiveInt(name: string, fallback: number): number {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+function configuredQueries(envName: string, fallback: readonly string[], limit: number): string[] {
+  const configured = process.env[envName]?.trim();
+  return (configured || fallback.join(","))
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .slice(0, limit);
 }
 
 async function bumpSearchCacheVersion(): Promise<string | null> {
@@ -73,13 +93,9 @@ async function bumpSearchCacheVersion(): Promise<string | null> {
 
 async function main(): Promise<void> {
   const startedAt = new Date().toISOString();
-  const configuredQueries = process.env.SYNC_STORE_QUERIES?.trim();
   const queryLimit = positiveInt("SYNC_SCRAPER_QUERIES", SCRAPER_SEED_QUERIES.length);
-  const queries = (configuredQueries || SCRAPER_SEED_QUERIES.join(","))
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean)
-    .slice(0, queryLimit);
+  const queries = configuredQueries("SYNC_STORE_QUERIES", SCRAPER_SEED_QUERIES, queryLimit);
+  const temuQueries = configuredQueries("TEMU_SCRAPER_QUERIES", TEMU_CATALOG_QUERIES, queryLimit);
   const maxProductsPerStore = positiveInt("SYNC_STORE_MAX_PRODUCTS", 3000);
   const budgetMs = positiveInt("SYNC_BUDGET_MS", 3_000_000);
   const abortController = new AbortController();
@@ -89,6 +105,7 @@ async function main(): Promise<void> {
   const summary: Record<string, unknown> = {
     startedAt,
     queries,
+    temuQueries,
     maxProductsPerStore,
     budgetMs,
     globalTimeoutMs: GLOBAL_TIMEOUT_MS,
@@ -165,10 +182,11 @@ async function main(): Promise<void> {
     while (!abortController.signal.aborted && nextStoreIndex < STORE_IDS.length) {
       const providerId = STORE_IDS[nextStoreIndex];
       nextStoreIndex += 1;
+      const storeQueries = providerId === "temu" ? temuQueries : queries;
       try {
         const result = await runProviderSyncStore({
           providerId,
-          queries,
+          queries: storeQueries,
           maxProducts: maxProductsPerStore,
           countryCode: US_STORE_IDS.has(providerId) ? "US" : "EG",
           currency: US_STORE_IDS.has(providerId) ? "USD" : "EGP",

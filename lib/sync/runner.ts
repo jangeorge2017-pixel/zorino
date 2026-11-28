@@ -110,7 +110,6 @@ const SCRAPER_FIRST_PROVIDER_IDS = new Set<ProductionProviderId>([
   "jumia",
   "carrefour",
   "btech",
-  "temu",
   "aliexpress",
   "ebay",
 ]);
