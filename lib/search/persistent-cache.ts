@@ -11,7 +11,6 @@ import {
   isPersistentSearchCacheEnabled,
   isPersistentSearchEntryStale,
   readPersistentSearchCache,
-  writePersistentSearchCache,
   type PersistentSearchOptions,
 } from "@/lib/search/persistent-cache-store";
 
@@ -19,8 +18,8 @@ import {
 const LOW_RAM_PROVIDER_TIMEOUT_MS = 4_000;
 const LOW_RAM_PROVIDER_CONCURRENCY = 4;
 const LOW_RAM_MAX_LISTINGS_PER_PROVIDER = 32;
-const MEMORY_SEARCH_TTL_MS = 20 * 60 * 1000;
-const MEMORY_SEARCH_MAX_ENTRIES = 50;
+const MEMORY_SEARCH_TTL_MS = 15 * 60 * 1000;
+const MEMORY_SEARCH_MAX_ENTRIES = 300;
 
 const memorySearchCache = new Map<
   string,
@@ -29,8 +28,16 @@ const memorySearchCache = new Map<
 const inflightBuilds = new Map<string, Promise<SearchResultItem[]>>();
 const inflightRefreshes = new Set<string>();
 
+function touchMemorySearchEntry(key: string): void {
+  const entry = memorySearchCache.get(key);
+  if (!entry) return;
+  memorySearchCache.delete(key);
+  memorySearchCache.set(key, entry);
+}
+
 function rememberSearchPool(key: string, items: SearchResultItem[]): void {
   if (items.length === 0) return;
+  memorySearchCache.delete(key);
   setBoundedCacheEntry(
     memorySearchCache,
     key,
@@ -85,6 +92,7 @@ export async function getCachedSearchResult(
   const sliceLimit = Math.min(limit, PERSISTENT_SEARCH_MAX_ITEMS);
   const memory = memorySearchCache.get(key);
   if (memory && memory.expiresAt > Date.now()) {
+    touchMemorySearchEntry(key);
     const memoryAge = Date.now() - (memory.expiresAt - MEMORY_SEARCH_TTL_MS);
     const incomplete = isIncompletePersistentSearchPool(memory.items);
     if (!incomplete || memoryAge <= PERSISTENT_SEARCH_INCOMPLETE_TTL_MS) {
@@ -128,7 +136,7 @@ export async function getCachedSearchResult(
 
 /**
  * Cache miss: build the pool once (deduping concurrent identical misses),
- * persist it, and return it. Subsequent reads are served by the cache.
+ * cache it in memory, and return it. Subsequent reads are served by the cache.
  */
 export async function buildAndCacheSearchResult(
   query: string,
@@ -142,9 +150,6 @@ export async function buildAndCacheSearchResult(
       const items = await buildLiveSearchPool(query, options);
       if (items.length > 0) {
         rememberSearchPool(key, items);
-        void writePersistentSearchCache(key, query, items, options).catch(
-          () => {},
-        );
       }
       return items;
     })().finally(() => {
@@ -172,7 +177,6 @@ export function scheduleSearchCacheRefresh(
       const items = await buildLiveSearchPool(query, options);
       if (items.length > 0) {
         rememberSearchPool(key, items);
-        await writePersistentSearchCache(key, query, items, options);
       }
     } catch {
       // Keep the previously cached pool when a refresh fails.

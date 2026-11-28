@@ -123,7 +123,9 @@ describe("in-memory search pool cache", () => {
     const read = vi
       .spyOn(cacheStore, "readPersistentSearchCache")
       .mockResolvedValue(null);
-    vi.spyOn(cacheStore, "writePersistentSearchCache").mockResolvedValue(undefined);
+    const write = vi
+      .spyOn(cacheStore, "writePersistentSearchCache")
+      .mockResolvedValue(undefined);
     const search = vi
       .spyOn(engine, "searchProducts")
       .mockResolvedValue([cacheItem("ebay"), cacheItem("noon")]);
@@ -135,6 +137,22 @@ describe("in-memory search pool cache", () => {
     expect(cached?.map((item) => item.storeSlug)).toEqual(["ebay", "noon"]);
     expect(search).toHaveBeenCalledTimes(1);
     expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("bounds the memory cache to 300 entries with least-recently-used eviction", async () => {
+    vi.spyOn(cacheStore, "isPersistentSearchCacheEnabled").mockReturnValue(false);
+    vi.spyOn(engine, "searchProducts").mockImplementation(async () => [cacheItem("ebay")]);
+
+    for (let index = 0; index < 300; index += 1) {
+      await buildAndCacheSearchResult(`lru-${index}`, 10);
+    }
+    expect(await getCachedSearchResult("lru-0", 10)).not.toBeNull();
+
+    await buildAndCacheSearchResult("lru-300", 10);
+
+    expect(await getCachedSearchResult("lru-0", 10)).not.toBeNull();
+    expect(await getCachedSearchResult("lru-1", 10)).toBeNull();
   });
 
   it("stops serving an incomplete memory pool after the grace window", async () => {

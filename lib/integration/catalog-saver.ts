@@ -60,6 +60,70 @@ type SaveEntry = {
   globalSku: string;
 };
 
+type ExistingProductRow = {
+  id: string;
+  global_sku: string | null;
+  title: string | null;
+  main_image: string | null;
+};
+
+type ExistingLowestRow = {
+  product_id: string;
+  country_code: string | null;
+  currency: string | null;
+  product_name: string | null;
+  product_slug: string | null;
+  image_url: string | null;
+  emoji: string | null;
+  lowest_price: number | string | null;
+  original_price: number | string | null;
+  discount_percent: number | string | null;
+  savings_amount: number | string | null;
+  store_id: string | null;
+  store_name: string | null;
+  provider: string | null;
+  affiliate_url: string | null;
+  external_url: string | null;
+};
+
+function numericMatches(value: unknown, expected: number): boolean {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && Math.abs(parsed - expected) < 0.005;
+}
+
+function textMatches(value: unknown, expected: string | null | undefined): boolean {
+  return (value ?? null) === (expected ?? null);
+}
+
+function lowestRowUnchanged(
+  row: ExistingLowestRow,
+  item: NormalizedCatalogItem,
+  offer: ProviderOffer,
+  opts: CatalogSaveOptions,
+  storeId: string,
+  countryCode: string,
+  currency: string,
+  originalPrice: number,
+): boolean {
+  return (
+    numericMatches(row.lowest_price, offer.price) &&
+    numericMatches(row.original_price, originalPrice) &&
+    numericMatches(row.discount_percent, item.discount) &&
+    numericMatches(row.savings_amount, Math.max(0, originalPrice - offer.price)) &&
+    textMatches(row.product_name, item.title) &&
+    textMatches(row.product_slug, item.slug) &&
+    textMatches(row.image_url, item.imageUrl) &&
+    textMatches(row.emoji, item.emoji) &&
+    textMatches(row.store_id, storeId) &&
+    textMatches(row.store_name, offer.storeName || opts.store.name) &&
+    textMatches(row.provider, opts.providerId) &&
+    textMatches(row.affiliate_url, offer.affiliateUrl || offer.productUrl) &&
+    textMatches(row.external_url, offer.productUrl) &&
+    textMatches(row.country_code, countryCode) &&
+    textMatches(row.currency, currency)
+  );
+}
+
 export async function saveCatalogItemsAs(
   items: NormalizedCatalogItem[],
   opts: CatalogSaveOptions,
@@ -82,7 +146,7 @@ export async function saveCatalogItemsAs(
 
   let saved = 0;
   let rejectedImages = 0;
-  const BATCH = 200;
+  const BATCH = 250;
 
   for (let i = 0; i < items.length; i += BATCH) {
     const batch = items.slice(i, i + BATCH);
@@ -109,31 +173,82 @@ export async function saveCatalogItemsAs(
     const entries = [...deduped.values()];
     if (entries.length === 0) continue;
 
-    const productRows = entries.map(({ item, globalSku }) => ({
-      global_sku: globalSku,
-      title: item.title,
-      description: null,
-      brand: null,
-      main_image: item.imageUrl || null,
-      category_path: item.categorySlug || null,
-      barcode: null,
-      updated_at: now,
-    }));
-
-    const { data: upsertedProducts, error: prodErr } = await db
-      .from("products")
-      .upsert(productRows, { onConflict: "global_sku", ignoreDuplicates: false })
-      .select("id, global_sku");
-
-    if (prodErr) {
-      console.error(`[catalog-saver] product upsert error (batch ${i}): ${prodErr.message}`);
-      continue;
+    const productMap = new Map<string, ExistingProductRow>();
+    try {
+      const { data, error } = await db
+        .from("products")
+        .select("id, global_sku, title, main_image")
+        .in(
+          "global_sku",
+          entries.map((entry) => entry.globalSku),
+        );
+      if (!error && Array.isArray(data)) {
+        for (const row of data as ExistingProductRow[]) {
+          if (row.global_sku) productMap.set(row.global_sku, row);
+        }
+      }
+    } catch {
+      productMap.clear();
     }
-    if (!upsertedProducts?.length) continue;
+
+    const existingProductIds = [
+      ...new Set([...productMap.values()].map((row) => row.id).filter(Boolean)),
+    ];
+    const lowestMap = new Map<string, ExistingLowestRow>();
+    if (existingProductIds.length > 0) {
+      try {
+        const { data, error } = await db
+          .from("lowest_prices_today")
+          .select(
+            "product_id, country_code, currency, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, savings_amount, store_id, store_name, provider, affiliate_url, external_url",
+          )
+          .in("product_id", existingProductIds);
+        if (!error && Array.isArray(data)) {
+          for (const row of data as ExistingLowestRow[]) {
+            const key = `${row.product_id}|${row.country_code}|${row.currency}`;
+            if (!lowestMap.has(key)) lowestMap.set(key, row);
+          }
+        }
+      } catch {
+        lowestMap.clear();
+      }
+    }
+
+    const productRows = entries
+      .filter(({ item, globalSku }) => {
+        const existing = productMap.get(globalSku);
+        return !existing || existing.title !== item.title || existing.main_image !== item.imageUrl;
+      })
+      .map(({ item, globalSku }) => ({
+        global_sku: globalSku,
+        title: item.title,
+        description: null,
+        brand: null,
+        main_image: item.imageUrl || null,
+        category_path: item.categorySlug || null,
+        barcode: null,
+        updated_at: now,
+      }));
 
     const productIdBySku = new Map<string, string>();
-    for (const row of upsertedProducts) {
-      if (row.global_sku) productIdBySku.set(row.global_sku, row.id);
+    for (const [globalSku, row] of productMap) {
+      if (row.id) productIdBySku.set(globalSku, row.id);
+    }
+
+    if (productRows.length > 0) {
+      const { data: upsertedProducts, error: prodErr } = await db
+        .from("products")
+        .upsert(productRows, { onConflict: "global_sku", ignoreDuplicates: false })
+        .select("id, global_sku");
+
+      if (prodErr) {
+        console.error(`[catalog-saver] product upsert error (batch ${i}): ${prodErr.message}`);
+        continue;
+      }
+      if (!upsertedProducts?.length) continue;
+      for (const row of upsertedProducts) {
+        if (row.global_sku && row.id) productIdBySku.set(row.global_sku, row.id);
+      }
     }
 
     const priceRows: unknown[] = [];
@@ -149,6 +264,23 @@ export async function saveCatalogItemsAs(
         Number.isFinite(offer.originalPrice) && offer.originalPrice > offer.price
           ? offer.originalPrice
           : offer.price;
+
+      const existingLowest = lowestMap.get(`${productId}|${countryCode}|${currency}`);
+      if (
+        existingLowest &&
+        lowestRowUnchanged(
+          existingLowest,
+          item,
+          offer,
+          opts,
+          storeId,
+          countryCode,
+          currency,
+          originalPrice,
+        )
+      ) {
+        continue;
+      }
 
       priceRows.push({
         product_id: productId,

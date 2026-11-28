@@ -1342,19 +1342,11 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
-async function discoverSearchStoreNames(
-  supabase: SupabaseDb,
-): Promise<string[]> {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const client = supabase as any;
-  if (typeof client.rpc !== "function") return [];
-  return getRealMerchantNames(supabase).catch(() => []);
-}
+const SEARCH_CANDIDATE_POOL_LIMIT = 150;
 
-async function loadSingleStorePool(
+async function loadSearchCandidatePool(
   supabase: SupabaseDb,
   combinedOrFilter: string,
-  limit: number,
 ): Promise<LowestPriceRow[]> {
   const { data, error } = await db(supabase)
     .from("lowest_prices_today")
@@ -1367,55 +1359,9 @@ async function loadSingleStorePool(
     .order("discount_percent", { ascending: false })
     .order("product_name", { ascending: true })
     .order("id", { ascending: true })
-    .limit(Math.max(limit * 2, 1));
+    .limit(SEARCH_CANDIDATE_POOL_LIMIT);
   if (error || !data?.length) return [];
   return data as LowestPriceRow[];
-}
-
-async function loadPerStorePools(
-  supabase: SupabaseDb,
-  combinedOrFilter: string,
-  limit: number,
-): Promise<{ rows: LowestPriceRow[]; perStore: boolean }> {
-  const storeNames = await discoverSearchStoreNames(supabase);
-  if (storeNames.length === 0) {
-    return { rows: await loadSingleStorePool(supabase, combinedOrFilter, limit), perStore: false };
-  }
-
-  const perStoreLimit = Math.max(
-    8,
-    Math.min(60, Math.ceil(limit / storeNames.length) * 4),
-  );
-  const rows: LowestPriceRow[] = [];
-  const concurrency = 10;
-  for (let index = 0; index < storeNames.length; index += concurrency) {
-    const batch = storeNames.slice(index, index + concurrency);
-    const batches = await Promise.all(
-      batch.map(async (storeName) => {
-        const { data, error } = await db(supabase)
-          .from("lowest_prices_today")
-          .select(STRICT_SEARCH_ROW_COLUMNS)
-          .eq("store_name", storeName)
-          .or(combinedOrFilter)
-          .in("country_code", [...CATALOG_COUNTRIES])
-          .in("currency", currencyCodes)
-          .not("image_url", "is", null)
-          .neq("image_url", "")
-          .order("discount_percent", { ascending: false })
-          .order("product_name", { ascending: true })
-          .order("id", { ascending: true })
-          .limit(perStoreLimit);
-        if (error || !data?.length) return [] as LowestPriceRow[];
-        return data as LowestPriceRow[];
-      }),
-    );
-    for (const batchRows of batches) rows.push(...batchRows);
-  }
-
-  if (rows.length === 0) {
-    return { rows: await loadSingleStorePool(supabase, combinedOrFilter, limit), perStore: false };
-  }
-  return { rows, perStore: true };
 }
 
 async function loadSearchResultsFromDatabase(
@@ -1447,11 +1393,7 @@ async function loadSearchResultsFromDatabase(
 
   if (!combinedOrFilter) return [];
 
-  const { rows: candidateRows } = await loadPerStorePools(
-    supabase,
-    combinedOrFilter,
-    limit,
-  );
+  const candidateRows = await loadSearchCandidatePool(supabase, combinedOrFilter);
   if (candidateRows.length === 0) return [];
 
   const seenProductIds = new Set<string>();
