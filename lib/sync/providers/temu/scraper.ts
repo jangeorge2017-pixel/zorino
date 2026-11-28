@@ -300,8 +300,9 @@ function cleanText(value: unknown): string {
 
 function cleanTitle(value: unknown): string {
   return cleanText(value)
-    .replace(/^(?:EGP|LE|£|\$)\s*/i, "")
-    .replace(/\s*\|\s*Temu\s*$/i, "")
+    .replace(/^(?:EGP|LE|£|\$)\s*(?=\d)/i, "")
+    .replace(/\s*(?:\||-)\s*Temu\b.*$/i, "")
+    .replace(/^[\s:*|]+|[\s:*|]+$/g, "")
     .slice(0, 180)
     .trim();
 }
@@ -333,11 +334,114 @@ function isTemuProductUrl(value: string): boolean {
     return (
       parsed.protocol === "https:" &&
       /(^|\.)temu\.com$/i.test(parsed.hostname) &&
-      /goods_id=|goods\.html|\/product\//i.test(`${parsed.pathname}${parsed.search}`)
+      /goods_id=|goods\.html(?:\?|$)|-g-\d+\.html$|\/product\//i.test(
+        `${parsed.pathname}${parsed.search}`,
+      )
     );
   } catch {
     return false;
   }
+}
+
+function externalIdFromProductUrl(value: string): string {
+  try {
+    const parsed = new URL(value);
+    const goodsId = parsed.searchParams.get("goods_id");
+    if (goodsId && /^\d{6,}$/.test(goodsId)) return goodsId;
+    const seoId = parsed.pathname.match(/-g-(\d{6,})\.html$/i)?.[1];
+    if (seoId) return seoId;
+    const productId = parsed.pathname.match(/\/product\/(\d{6,})/i)?.[1];
+    return productId ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&quot;/gi, '"')
+    .replace(/&#x27;/gi, "'")
+    .replace(/&#39;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&");
+}
+
+function cleanMarkdownText(value: string): string {
+  return decodeHtmlEntities(value)
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\*\*/g, "")
+    .replace(/[`*_>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function priceCurrencyFromMarker(marker: string): { currency: string; countryCode: string } {
+  const normalized = marker.toUpperCase();
+  if (normalized === "EGP" || normalized === "LE") return { currency: "EGP", countryCode: "EG" };
+  if (normalized === "£") return { currency: "GBP", countryCode: "GB" };
+  return { currency: "USD", countryCode: "US" };
+}
+
+function parseIndexedPrice(value: string): {
+  price: number;
+  marker: string;
+  currency: string;
+  countryCode: string;
+} | null {
+  const match = value.match(/(EGP|LE|£|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i);
+  if (!match) return null;
+  const price = parseNumericPrice(match[2]);
+  if (price <= 0) return null;
+  const marker = match[1].toUpperCase();
+  return { price, marker, ...priceCurrencyFromMarker(marker) };
+}
+
+function normalizeSearchTitle(value: string): string {
+  return cleanTitle(value)
+    .replace(/[^\p{L}\p{N}\s-]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenizeTitle(value: string): Set<string> {
+  return new Set(
+    normalizeSearchTitle(value)
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(
+        (token) =>
+          token.length >= 2 &&
+          !["temu", "the", "and", "for", "with", "suitable", "hot", "uses"].includes(token),
+      ),
+  );
+}
+
+function titleOverlapScore(seed: string, candidate: string): number {
+  const seedTokens = tokenizeTitle(seed);
+  const candidateTokens = tokenizeTitle(candidate);
+  if (seedTokens.size === 0 || candidateTokens.size === 0) return 0;
+  let matches = 0;
+  for (const token of seedTokens) {
+    if (candidateTokens.has(token)) matches += 1;
+  }
+  return matches / seedTokens.size;
+}
+
+function seedQueryFromTitle(value: string): string {
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+
+  for (const token of normalizeSearchTitle(value).toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (seen.has(token)) continue;
+    seen.add(token);
+    tokens.push(token);
+    if (tokens.length >= 6) break;
+  }
+
+  return tokens.join(" ");
 }
 
 function computeDiscount(price: number, originalPrice: number): number {
@@ -345,7 +449,10 @@ function computeDiscount(price: number, originalPrice: number): number {
   return Math.max(0, Math.min(100, Math.round(((originalPrice - price) / originalPrice) * 100)));
 }
 
-function toRawListing(candidate: ScrapedCandidate): RawProviderListing | null {
+function toRawListing(
+  candidate: ScrapedCandidate,
+  source?: { currency: string; countryCode: string },
+): RawProviderListing | null {
   const externalId = cleanText(candidate.id).replace(/\s+/g, "");
   const title = cleanTitle(candidate.title);
   if (!externalId || title.length < 5) return null;
@@ -374,14 +481,14 @@ function toRawListing(candidate: ScrapedCandidate): RawProviderListing | null {
     price,
     originalPrice,
     discount: computeDiscount(price, originalPrice),
-    currency: "EGP",
+    currency: source?.currency ?? "EGP",
     storeName: "Temu",
     category: "",
     rating: 0,
     reviewCount: 0,
     inStock: true,
     productUrl,
-    countryCode: "EG",
+    countryCode: source?.countryCode ?? "EG",
   };
 }
 
@@ -457,12 +564,12 @@ async function scrapeSearchPage(
     const listings = result.challenge
       ? []
       : result.candidates
-        .map(toRawListing)
+        .map((candidate) => toRawListing(candidate))
         .filter((listing): listing is RawProviderListing => listing !== null);
 
     if (result.challenge) {
       console.warn(
-        `[temu-scraper] challenge page for "${query}" title="${result.title}" — skipping without writes`,
+        `[temu-scraper] challenge page for "${query}" title="${result.title}" — direct path yielded no listings`,
       );
     } else if (diagnosticsEnabled()) {
       console.log(
@@ -482,21 +589,269 @@ async function scrapeSearchPage(
   }
 }
 
+type SearchIndexCandidate = {
+  title: string;
+  price: number;
+  currency: string;
+  countryCode: string;
+};
+
+type BingImageCandidate = {
+  externalId: string;
+  title: string;
+  productUrl: string;
+  imageUrl: string;
+};
+
+async function fetchTextWithTimeout(
+  url: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<string> {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  const response = await fetch(url, {
+    headers: {
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+      "User-Agent": USER_AGENT,
+    },
+    signal: combinedSignal,
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.text();
+}
+
+function parseSearchIndexCandidates(markdown: string): SearchIndexCandidate[] {
+  const candidates: SearchIndexCandidate[] = [];
+  const seen = new Set<string>();
+  const linkPattern =
+    /\[([^\]\n]{25,500})\]\((https:\/\/duckduckgo\.com\/l\/\?uddg=[^\)\n]+)\)/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = linkPattern.exec(markdown)) !== null && candidates.length < 12) {
+    const label = cleanMarkdownText(match[1]);
+    const priceMatch = label.match(/(EGP|LE|£|\$)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i);
+    if (!priceMatch) continue;
+    const indexed = parseIndexedPrice(`${priceMatch[1]} ${priceMatch[2]}`);
+    if (!indexed) continue;
+
+    const priceIndex = label.indexOf(priceMatch[0]);
+    const title = cleanTitle(label.slice(0, priceIndex));
+    if (title.length < 12) continue;
+
+    const dedupeKey = normalizeSearchTitle(title)
+      .toLowerCase()
+      .split(/\s+/)
+      .slice(0, 8)
+      .join(" ");
+    if (!dedupeKey || seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    candidates.push({
+      title,
+      price: indexed.price,
+      currency: indexed.currency,
+      countryCode: indexed.countryCode,
+    });
+  }
+
+  return candidates;
+}
+
+function parseBingImageCandidates(html: string): BingImageCandidate[] {
+  const candidates: BingImageCandidate[] = [];
+  const seen = new Set<string>();
+  const imagePattern = /m="(\{&quot;.*?\})"/g;
+  let match: RegExpExecArray | null;
+
+  while ((match = imagePattern.exec(html)) !== null && candidates.length < 24) {
+    let parsed: { t?: string; desc?: string; purl?: string; murl?: string };
+    try {
+      parsed = JSON.parse(decodeHtmlEntities(match[1])) as typeof parsed;
+    } catch {
+      continue;
+    }
+
+    const productUrl = cleanText(parsed.purl);
+    const externalId = externalIdFromProductUrl(productUrl);
+    if (!externalId || !isTemuProductUrl(productUrl) || seen.has(externalId)) continue;
+
+    const imageUrl = normalizeProductImageUrl(cleanText(parsed.murl));
+    if (!isUsableRemoteProductImageUrl(imageUrl)) continue;
+
+    const title = cleanTitle(parsed.t ?? parsed.desc ?? "");
+    if (title.length < 8) continue;
+
+    seen.add(externalId);
+    candidates.push({ externalId, title, productUrl, imageUrl });
+  }
+
+  return candidates;
+}
+
+async function fetchSearchIndexCandidates(
+  query: string,
+  signal?: AbortSignal,
+): Promise<SearchIndexCandidate[]> {
+  const candidates: SearchIndexCandidate[] = [];
+  const seen = new Set<string>();
+  const searches = [`site:temu.com ${query}`, `${query} Temu price`];
+
+  for (const search of searches) {
+    if (signal?.aborted) break;
+    await sleep(600 + Math.random() * 900, signal);
+
+    try {
+      const url = `https://r.jina.ai/https://html.duckduckgo.com/html/?q=${encodeURIComponent(search)}`;
+      const markdown = await fetchTextWithTimeout(url, signal, 25_000);
+      for (const candidate of parseSearchIndexCandidates(markdown)) {
+        const key = normalizeSearchTitle(candidate.title)
+          .toLowerCase()
+          .split(/\s+/)
+          .slice(0, 8)
+          .join(" ");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        candidates.push(candidate);
+        if (candidates.length >= 4) break;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[temu-scraper] search index query "${search}" failed: ${message.slice(0, 200)}`);
+    }
+
+    if (candidates.length >= 4) break;
+  }
+
+  return candidates;
+}
+
+async function fetchBingImageCandidates(
+  title: string,
+  categoryQuery: string,
+  signal?: AbortSignal,
+): Promise<BingImageCandidate[]> {
+  const seed = seedQueryFromTitle(title);
+  const queries = [`${seed} Temu`, `${categoryQuery.trim()} Temu`];
+  const candidates: BingImageCandidate[] = [];
+  const seen = new Set<string>();
+
+  for (const query of queries) {
+    if (signal?.aborted) break;
+    await sleep(600 + Math.random() * 900, signal);
+
+    try {
+      const url = `https://www.bing.com/images/search?q=${encodeURIComponent(query)}`;
+      const html = await fetchTextWithTimeout(url, signal, 25_000);
+      for (const candidate of parseBingImageCandidates(html)) {
+        if (seen.has(candidate.externalId)) continue;
+        seen.add(candidate.externalId);
+        candidates.push(candidate);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (diagnosticsEnabled()) {
+        console.log(`[temu-scraper] image index query "${query}" failed: ${message.slice(0, 200)}`);
+      }
+    }
+
+    if (candidates.some((candidate) => titleOverlapScore(seed, candidate.title) >= 0.25)) break;
+  }
+
+  return candidates;
+}
+
+async function scrapeSearchIndexListings(
+  query: string,
+  signal?: AbortSignal,
+): Promise<RawProviderListing[]> {
+  const indexed = await fetchSearchIndexCandidates(query, signal);
+  if (indexed.length === 0) {
+    console.warn(`[temu-scraper] search-index fallback found no priced Temu links for "${query}"`);
+    return [];
+  }
+
+  const listings: RawProviderListing[] = [];
+  const seen = new Set<string>();
+
+  for (const candidate of indexed) {
+    if (signal?.aborted) break;
+
+    try {
+      const imageCandidates = await fetchBingImageCandidates(candidate.title, query, signal);
+      const scored = imageCandidates
+        .map((imageCandidate) => ({
+          ...imageCandidate,
+          score: titleOverlapScore(seedQueryFromTitle(candidate.title), imageCandidate.title),
+        }))
+        .sort((a, b) => b.score - a.score);
+      const best = scored.find((imageCandidate) => imageCandidate.score >= 0.25);
+      if (diagnosticsEnabled()) {
+        console.log(
+          `[temu-scraper] indexed="${candidate.title.slice(0, 80)}" images=${imageCandidates.length} bestScore=${scored[0]?.score.toFixed(2) ?? "0.00"}`,
+        );
+      }
+      if (!best) continue;
+
+      const listing = toRawListing(
+        {
+          id: best.externalId,
+          title: best.title,
+          price: candidate.price,
+          imageUrl: best.imageUrl,
+          productUrl: best.productUrl,
+        },
+        { currency: candidate.currency, countryCode: candidate.countryCode },
+      );
+      if (!listing || seen.has(listing.externalId)) continue;
+      seen.add(listing.externalId);
+      listings.push(listing);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `[temu-scraper] image index query failed for "${query}": ${message.slice(0, 200)}`,
+      );
+    }
+  }
+
+  if (diagnosticsEnabled() || listings.length === 0) {
+    console.warn(
+      `[temu-scraper] search-index fallback for "${query}" raw=${indexed.length} usable=${listings.length}`,
+    );
+  }
+
+  return listings;
+}
+
 export async function scrapeTemuListings(
   queries: string[],
   signal?: AbortSignal,
 ): Promise<RawProviderListing[]> {
   const listings: RawProviderListing[] = [];
   const seen = new Set<string>();
+  const hasProxy = Boolean(proxyEnvValue());
+
+  const addListing = (listing: RawProviderListing): void => {
+    if (seen.has(listing.externalId)) return;
+    seen.add(listing.externalId);
+    listings.push(listing);
+  };
 
   for (const query of queries) {
     if (signal?.aborted) break;
     const outcome = await scrapeSearchPage(query, signal);
-    for (const listing of outcome.listings) {
-      if (seen.has(listing.externalId)) continue;
-      seen.add(listing.externalId);
-      listings.push(listing);
+    for (const listing of outcome.listings) addListing(listing);
+
+    if (hasProxy || signal?.aborted) continue;
+    if (!outcome.challenge && outcome.listings.length > 0) continue;
+
+    if (outcome.challenge) {
+      console.warn(
+        `[temu-scraper] no proxy configured for "${query}"; trying search-index fallback`,
+      );
     }
+    for (const listing of await scrapeSearchIndexListings(query, signal)) addListing(listing);
   }
 
   return listings;
