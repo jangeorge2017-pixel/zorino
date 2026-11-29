@@ -94,7 +94,14 @@ export default function ListingProductCard({
       })
     : undefined;
 
-  const leftBadges = marketplace ? (
+  const discountBadge =
+    discount > 0 ? (
+      <span className="deal-discount product-card-badge">
+        {toCardNumerals(`-${discount}%`)}
+      </span>
+    ) : null;
+
+  const storeBadge = marketplace ? (
     <span
       className="deal-marketplace product-card-badge"
       data-marketplace={product.storeSlug || undefined}
@@ -110,33 +117,22 @@ export default function ListingProductCard({
     </span>
   ) : null;
 
-  const rightBadges =
-    discount > 0 || featuredLabel ? (
-      <>
-        {discount > 0 ? (
-          <span className="deal-discount product-card-badge">
-            {toCardNumerals(`-${discount}%`)}
-          </span>
-        ) : null}
-        {featuredLabel ? (
-          <span className="zor-deals-page__featured-badge product-card-badge product-card-badge--featured">
-            {featuredLabel}
-          </span>
-        ) : null}
-      </>
-    ) : null;
-
   return (
     <article className="deal-card product-card listing-product-card">
       <ProductCardMedia
         src={product.imageSrc}
         alt={product.name}
         fallback={undefined}
-        badges={leftBadges}
-        badgesEnd={rightBadges}
+        badges={discountBadge}
+        badgesEnd={storeBadge}
       />
 
       <div className="product-card-body">
+        {featuredLabel ? (
+          <span className="listing-featured-badge zor-deals-page__featured-badge product-card-badge product-card-badge--featured">
+            {featuredLabel}
+          </span>
+        ) : null}
         <h3 className="deal-name">{product.name}</h3>
         {/* Always render store/rating slots so equal-height grids stay uniform */}
         <p
