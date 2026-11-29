@@ -780,3 +780,18 @@ html[dir] .listing-product-card .product-card-body {
   }
 }
 
+@media (orientation: landscape) and (min-width: 640px) and (max-width: 1024px) and (max-height: 600px) {
+  html[dir] .zh-page {
+    padding-inline: 0 !important;
+  }
+
+  html[dir] .zh-page .hero-artwork,
+  html[dir] .zh-page .hero-artwork__orbit {
+    transform: none !important;
+  }
+
+  html[dir] .zh-page .zh-hero-zone {
+    overflow-x: clip !important;
+  }
+}
+
