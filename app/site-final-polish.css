@@ -698,6 +698,22 @@ html[dir] .zh-orbit-card__title {
 }
 
 @media (max-width: 639px) and (orientation: portrait) {
+  html[dir] .zh-page .zh-nav,
+  html[dir] .zh-nav {
+    padding-inline-start: max(10px, env(safe-area-inset-inline-start, env(safe-area-inset-left, 0px))) !important;
+    padding-inline-end: max(10px, env(safe-area-inset-inline-end, env(safe-area-inset-right, 0px))) !important;
+  }
+
+  html[dir] .zh-page .zh-nav__inner,
+  html[dir] .zh-nav__inner {
+    justify-content: space-between !important;
+    overflow: visible !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__logo {
+    margin-inline-start: -4px !important;
+  }
+
   html[dir] .zh-nav .zh-nav__logo,
   html[dir] .zor-nav .zor-nav__logo {
     width: min(175px, calc(100% - 196px)) !important;
