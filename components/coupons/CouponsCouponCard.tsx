@@ -29,6 +29,13 @@ export default function CouponsCouponCard({
   // The product redirect guard intentionally rejects merchant homepages, so
   // coupon links go straight to their source URL instead of being wrapped.
   const shopUrl = coupon.url ?? null;
+  const discountValue = Number(coupon.discount ?? 0);
+  const discountBadge =
+    discountValue > 0
+      ? coupon.discountType === "amount" || coupon.discountType === "fixed"
+        ? `${coupon.currency ?? ""}${discountValue}`.trim()
+        : `${discountValue}%`
+      : null;
 
   const handleUse = () => {
     onCopy(coupon.code);
@@ -51,6 +58,9 @@ export default function CouponsCouponCard({
         <div>
           <h3 className="zor-coupons-page__card-store">{coupon.store}</h3>
           <p className="zor-coupons-page__card-offer">{coupon.offer}</p>
+          {discountBadge ? (
+            <span className="zor-coupons-page__card-badge">{discountBadge}</span>
+          ) : null}
         </div>
       </div>
 

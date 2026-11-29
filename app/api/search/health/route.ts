@@ -12,16 +12,16 @@ import { isWebSupabaseOnly } from "@/lib/sync/config";
  * Always protected the same way as /api/cron/* (Bearer CRON_SECRET).
  */
 export async function GET(request: Request) {
+  if (!authorizeCronRequest(request)) {
+    return cronUnauthorizedResponse();
+  }
+
   if (isWebSupabaseOnly()) {
     return NextResponse.json({
       ok: true,
       mode: "web-supabase-only",
       skipped: "Live provider health checks run in GitHub Actions; web service serves Supabase reads only.",
     });
-  }
-
-  if (!authorizeCronRequest(request)) {
-    return cronUnauthorizedResponse();
   }
 
   await hydrateIntegrationCredentials();

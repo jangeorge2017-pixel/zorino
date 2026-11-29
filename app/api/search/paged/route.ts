@@ -6,9 +6,22 @@ import { resolveCurrencyForRequest, detectCountryFromHeaders } from "@/lib/inter
 
 export const maxDuration = 60;
 
+const MAX_QUERY_LENGTH = 120;
+const MAX_OFFSET = 10_000;
+
+function searchJson(body: unknown): NextResponse {
+  const response = NextResponse.json(body);
+  response.headers.set("Cache-Control", "public, s-maxage=30, stale-while-revalidate=300");
+  response.headers.set(
+    "Vary",
+    "Cookie, x-vercel-ip-country, cf-ipcountry, x-country-code, cloudfront-viewer-country, accept-language",
+  );
+  return response;
+}
+
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
-  const q = url.searchParams.get("q") ?? "";
+  const q = (url.searchParams.get("q") ?? "").slice(0, MAX_QUERY_LENGTH);
   const offset = Number(url.searchParams.get("offset") ?? "0");
   const limit = Number(
     url.searchParams.get("limit") ?? SEARCH_ENGINE_DEFAULTS.PAGE_SIZE
@@ -22,10 +35,10 @@ export async function GET(req: NextRequest) {
   const currencyCode = resolveCurrencyForRequest(req, country) as CurrencyCode;
   const page = await getSearchResultsPage(
     q,
-    Number.isFinite(offset) ? offset : 0,
+    Number.isFinite(offset) ? Math.min(Math.max(0, Math.floor(offset)), MAX_OFFSET) : 0,
     Number.isFinite(limit) ? Math.min(Math.max(1, limit), SEARCH_ENGINE_DEFAULTS.PAGE_SIZE) : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
     sort,
     currencyCode,
   );
-  return NextResponse.json(page);
+  return searchJson(page);
 }

@@ -103,6 +103,9 @@ function couponToCard(coupon: Awaited<ReturnType<typeof fetchTopCoupons>>["data"
     offer: coupon.offer,
     minSpend: coupon.minSpend ?? "No minimum",
     code: coupon.code,
+    discount: coupon.discount,
+    discountType: coupon.discountType,
+    currency: coupon.currency,
     usedTimes: coupon.usedTimes,
     verified: coupon.verified,
     url: coupon.affiliateUrl ?? undefined,
@@ -287,13 +290,13 @@ async function loadHomepageStats(): Promise<{
   return {
     hero: [
       { key: "stores", value: formatExactCount(storeCount), label: "Stores", tone: "purple" },
-      { key: "products", value: formatStatCount(productCountResult), label: "Products", tone: "blue" },
+      { key: "products", value: formatExactCount(productCountResult), label: "Products", tone: "blue" },
       { key: "coupons", value: formatExactCount(couponCount), label: "Coupons", tone: "green" },
       { key: "tracking", value: "Real-time", label: "Price Tracking", tone: "violet" },
     ],
     footer: [
       { key: "stores", value: formatExactCount(storeCount), label: "Stores" },
-      { key: "products", value: formatStatCount(productCountResult), label: "Products" },
+      { key: "products", value: formatExactCount(productCountResult), label: "Products" },
       { key: "coupons", value: formatExactCount(couponCount), label: "Coupons" },
       { key: "users", value: "0", label: "Happy Users" },
     ],
@@ -304,7 +307,7 @@ async function loadHomepageStats(): Promise<{
  *  aren't recomputed (and the DB isn't hit) on every homepage render. */
 export const getHomepageStats = unstable_cache(
   loadHomepageStats,
-  ["homepage:stats-v5"],
+  ["homepage:stats-v6"],
   {
     revalidate: 300,
     tags: ["homepage-catalog", "homepage-stats", "homepage-stores", "homepage-coupons"],

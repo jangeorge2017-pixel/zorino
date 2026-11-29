@@ -668,9 +668,16 @@ function buildCoupons(
       continue;
     }
 
+    const species = cleanText(coupon.species).toLowerCase();
+    if (species && species !== "promocode") {
+      skipped += 1;
+      continue;
+    }
+
     const externalId = cleanText(coupon.id);
     const title = cleanText(coupon.name);
-    if (!externalId || !title) {
+    const code = cleanText(coupon.promocode);
+    if (!externalId || !title || !code) {
       skipped += 1;
       continue;
     }
@@ -685,7 +692,7 @@ function buildCoupons(
       store_id: "",
       external_id: externalId,
       campaign_id: program.campaignId,
-      code: cleanText(coupon.promocode) || "NO CODE",
+      code,
       title,
       offer: title,
       description: cleanText(coupon.description) || null,
@@ -806,6 +813,7 @@ async function deactivateStale(
   client: ServiceClient,
   approvedCampaignIds: Set<string>,
   approvedStoreIds: Set<string>,
+  activeExternalIds: Set<string>,
 ): Promise<{ stores: number; coupons: number }> {
   let deactivatedStores = 0;
   const { data: stores, error: storeError } = await client
@@ -835,7 +843,7 @@ async function deactivateStale(
   let deactivatedCoupons = 0;
   const { data: coupons, error: couponError } = await client
     .from("coupons")
-    .select("id, store_id, external_id, is_active")
+    .select("id, store_id, external_id, source, is_active")
     .eq("is_active", true);
   if (couponError) throw new Error(`coupons scan failed: ${couponError.message}`);
 
@@ -843,12 +851,17 @@ async function deactivateStale(
     id: string;
     store_id: string | null;
     external_id: string | null;
+    source: string | null;
     is_active: boolean;
   }>)
     .filter(
       (coupon) =>
         coupon.is_active &&
-        (!coupon.external_id || !coupon.store_id || !approvedStoreIds.has(coupon.store_id)),
+        coupon.source === "admitad" &&
+        (!coupon.external_id ||
+          !activeExternalIds.has(coupon.external_id) ||
+          !coupon.store_id ||
+          !approvedStoreIds.has(coupon.store_id)),
     )
     .map((coupon) => coupon.id);
 
@@ -862,6 +875,25 @@ async function deactivateStale(
   }
 
   return { stores: deactivatedStores, coupons: deactivatedCoupons };
+}
+
+async function deactivateExpired(client: ServiceClient): Promise<number> {
+  const { data, error: loadError } = await client
+    .from("coupons")
+    .select("id")
+    .eq("is_active", true)
+    .lt("ends_at", new Date().toISOString());
+  if (loadError) throw new Error(`expired coupons sweep failed: ${loadError.message}`);
+
+  const ids = (data ?? []).map((coupon) => coupon.id).filter(Boolean);
+  if (ids.length === 0) return 0;
+
+  const { error } = await client
+    .from("coupons")
+    .update({ is_active: false, verified: false })
+    .in("id", ids);
+  if (error) throw new Error(`expired coupons sweep failed: ${error.message}`);
+  return ids.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -947,14 +979,20 @@ async function main(): Promise<void> {
     approvedStoreIds.clear();
     for (const id of approvedStoreIdsReal) approvedStoreIds.add(id);
 
+    const activeExternalIds = new Set(
+      couponBuild.rows.map((coupon) => coupon.external_id).filter(Boolean),
+    );
     const deactivated = await deactivateStale(
       client,
       approvedCampaignIds,
       approvedStoreIds,
+      activeExternalIds,
     );
     console.log(
       `   deactivated stale rows: ${deactivated.stores} stores, ${deactivated.coupons} coupons`,
     );
+    const expired = await deactivateExpired(client);
+    console.log(`   deactivated expired coupons: ${expired}`);
   }
 
   const couponStoreCount = new Set(

@@ -20,7 +20,7 @@ const emptyForm = {
   discount: "",
   discountType: "percentage",
   usedTimes: "0",
-  verified: true,
+  verified: false,
   isActive: true,
 };
 

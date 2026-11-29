@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import crypto from "node:crypto";
 import { hydrateIntegrationCredentials, getIntegrationCredential } from "@/lib/integration/credentials";
 import { getAliExpressCredentialStatus } from "@/lib/integrations/aliexpress/config";
 import { isEbayConfigured } from "@/lib/integrations/ebay/config";
@@ -14,6 +15,22 @@ export const maxDuration = 60;
  * Optional ?probe=1&q=keywords runs a live Open API search and reports field presence.
  */
 export async function GET(request: Request) {
+  const expectedSecret = process.env.MANAGEMENT_SECRET;
+  if (!expectedSecret && process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Management secret not configured" }, { status: 503 });
+  }
+
+  const managementSecret = request.headers.get("x-management-secret") ?? "";
+  const expected = Buffer.from(expectedSecret ?? "");
+  const provided = Buffer.from(managementSecret);
+  const authorized =
+    expected.length === provided.length &&
+    crypto.timingSafeEqual(expected, provided);
+
+  if (process.env.NODE_ENV === "production" && !authorized) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   if (isWebSupabaseOnly()) {
     return NextResponse.json({
       ok: true,
@@ -23,13 +40,6 @@ export async function GET(request: Request) {
   }
 
   await hydrateIntegrationCredentials();
-
-  // Only allow in development or when a management secret is provided
-  const managementSecret = request.headers.get("x-management-secret");
-  const expectedSecret = process.env.MANAGEMENT_SECRET;
-  if (process.env.NODE_ENV === "production" && managementSecret !== expectedSecret) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
 
   const ae = getAliExpressCredentialStatus();
   const url = new URL(request.url);

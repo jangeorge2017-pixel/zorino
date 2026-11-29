@@ -32,6 +32,20 @@ describe("search API round-robin", () => {
     }
   });
 
+  it("caps each store when a quota is provided", () => {
+    const items = [
+      ...itemsFor("ebay", 40),
+      ...itemsFor("admitad", 40),
+      ...itemsFor("amazon", 40),
+    ];
+    const mixed = interleaveByStoreRoundRobin(items, (item) => item.split("-")[0]!, 60, 12);
+
+    expect(mixed).toHaveLength(36);
+    for (const store of ["ebay", "admitad", "amazon"]) {
+      expect(mixed.filter((item) => item.startsWith(`${store}-`))).toHaveLength(12);
+    }
+  });
+
   it("keeps source alternation while a peer still has stock", () => {
     const items = [...itemsFor("ebay", 30), ...itemsFor("noon", 4)];
     const mixed = interleaveByStoreRoundRobin(items, (item) => item.split("-")[0]!, 20);

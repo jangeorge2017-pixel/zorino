@@ -828,7 +828,10 @@ export async function getRealCatalogProductCount(): Promise<number> {
       .select("product_id", { count: "exact", head: true })
       .in("country_code", [...CATALOG_COUNTRIES])
       .in("currency", [...CATALOG_CURRENCIES])
-      .in("provider", [...REAL_CATALOG_PROVIDERS]);
+      .in("provider", [...REAL_CATALOG_PROVIDERS])
+      .not("image_url", "is", null)
+      .neq("image_url", "")
+      .like("image_url", "https://%");
 
     if (!error && typeof count === "number") {
       lastKnownProductCount = count;

@@ -5,12 +5,12 @@ import { isWebSupabaseOnly } from "@/lib/sync/config";
 
 /** Run Phase 1 product imports (AliExpress, eBay, CJdropshipping). */
 export async function POST(request: Request) {
-  if (isWebSupabaseOnly()) {
-    return NextResponse.json({ skipped: "handled by GitHub Actions" });
-  }
-
   if (!authorizeCronRequest(request)) {
     return cronUnauthorizedResponse();
+  }
+
+  if (isWebSupabaseOnly()) {
+    return NextResponse.json({ skipped: "handled by GitHub Actions" });
   }
 
   const { data, error } = await triggerPhase1Imports();

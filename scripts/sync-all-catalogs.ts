@@ -37,6 +37,7 @@ const STORE_IDS = [
   "eldokan",
   "walmart",
   "bestbuy",
+  "cjdropshipping",
 ] as const satisfies readonly ProductionProviderId[];
 
 function positiveInt(name: string, fallback: number): number {

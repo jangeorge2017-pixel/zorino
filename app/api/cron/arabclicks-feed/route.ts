@@ -32,12 +32,12 @@ function parseBool(raw: string | null): boolean | undefined {
 }
 
 export async function GET(request: Request) {
-  if (isWebSupabaseOnly()) {
-    return NextResponse.json({ skipped: "handled by GitHub Actions" });
-  }
-
   if (!authorizeCronRequest(request)) {
     return cronUnauthorizedResponse();
+  }
+
+  if (isWebSupabaseOnly()) {
+    return NextResponse.json({ skipped: "handled by GitHub Actions" });
   }
 
   const url = new URL(request.url);

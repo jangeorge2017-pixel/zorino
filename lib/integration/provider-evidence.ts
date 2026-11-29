@@ -28,7 +28,7 @@ async function loadEvidenceCounts(): Promise<Record<string, number>> {
 
     const { count: lowestCount, error: lowestError } = await supabase
       .from("lowest_prices_today")
-      .select("*", { count: "exact", head: true })
+      .select("product_id", { count: "exact", head: true })
       .eq("provider", providerId)
       .limit(0);
     if (!lowestError && typeof lowestCount === "number") {
@@ -38,7 +38,7 @@ async function loadEvidenceCounts(): Promise<Record<string, number>> {
     if (providerId !== "admitad") {
       const { count: externalCount, error: externalError } = await supabase
         .from("external_products")
-        .select("*", { count: "exact", head: true })
+        .select("id", { count: "exact", head: true })
         .eq("provider", providerId)
         .limit(0);
       if (!externalError && typeof externalCount === "number") {

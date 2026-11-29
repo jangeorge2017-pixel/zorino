@@ -9,16 +9,16 @@ import { isWebSupabaseOnly } from "@/lib/sync/config";
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
+  if (!authorizeCronRequest(request)) {
+    return cronUnauthorizedResponse();
+  }
+
   if (isWebSupabaseOnly()) {
     return NextResponse.json({
       ok: true,
       mode: "web-supabase-only",
       skipped: "Heavy ingestion runs in GitHub Actions; web service serves Supabase reads only.",
     });
-  }
-
-  if (!authorizeCronRequest(request)) {
-    return cronUnauthorizedResponse();
   }
 
   const provider = new URL(request.url).searchParams.get("provider");

@@ -363,6 +363,9 @@ export interface TopCouponCard {
   offer: string;
   minSpend: string;
   code: string;
+  discount?: number | null;
+  discountType?: string | null;
+  currency?: string | null;
     usedTimes: number;
     verified: boolean;
     /** Real Admitad affiliate destination for the "Use Coupon" action. */

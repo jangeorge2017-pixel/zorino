@@ -243,7 +243,7 @@ export async function adminSaveCoupon(input: {
     discount: input.discount,
     discount_type: input.discountType ?? "percentage",
     used_times: input.usedTimes ?? 0,
-    verified: input.verified ?? true,
+    verified: input.verified ?? false,
     is_active: input.isActive ?? true,
   };
 

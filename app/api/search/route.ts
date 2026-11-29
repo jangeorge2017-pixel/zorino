@@ -7,6 +7,7 @@ import {
 } from "@/lib/international/detect";
 import {
   interleaveByStoreRoundRobin,
+  SEARCH_API_ROUND_ROBIN_MAX_PER_STORE,
   SEARCH_ENGINE_DEFAULTS,
   storeRoundRobinKey,
   toProductCard,
@@ -16,9 +17,21 @@ import { translateSearchQuery } from "@/lib/search/query-translation";
 
 export const maxDuration = 60;
 
+const MAX_QUERY_LENGTH = 120;
+
+function searchJson(body: unknown): NextResponse {
+  const response = NextResponse.json(body);
+  response.headers.set("Cache-Control", "public, s-maxage=30, stale-while-revalidate=300");
+  response.headers.set(
+    "Vary",
+    "Cookie, x-vercel-ip-country, cf-ipcountry, x-country-code, cloudfront-viewer-country, accept-language",
+  );
+  return response;
+}
+
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
-  const q = url.searchParams.get("q") ?? "";
+  const q = (url.searchParams.get("q") ?? "").slice(0, MAX_QUERY_LENGTH);
   const requestedLimit = Number(
     url.searchParams.get("limit") ?? String(SEARCH_ENGINE_DEFAULTS.PAGE_SIZE),
   );
@@ -27,7 +40,7 @@ export async function GET(req: NextRequest) {
     : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE;
 
   if (!q.trim()) {
-    return NextResponse.json({ products: [], total: 0, storeCounts: {} });
+    return searchJson({ products: [], total: 0, storeCounts: {} });
   }
 
   const trimmed = q.trim();
@@ -65,6 +78,7 @@ export async function GET(req: NextRequest) {
         provider: row.card.provider,
       }),
     limit,
+    SEARCH_API_ROUND_ROBIN_MAX_PER_STORE,
   );
   const products = balanced.map(({ item, card }) => ({
     ...card,
@@ -97,7 +111,7 @@ export async function GET(req: NextRequest) {
     storeCounts[key] = (storeCounts[key] ?? 0) + 1;
   }
 
-  return NextResponse.json({
+  return searchJson({
     products,
     total: page.total,
     translated: wasTranslated ? searchQuery : null,

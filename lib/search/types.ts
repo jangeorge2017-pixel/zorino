@@ -15,7 +15,7 @@ import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
 export const MAX_PRODUCTS_PER_STORE = 5;
 export const SEARCH_BROAD_MAX_PRODUCTS_PER_STORE = 20;
 export const SEARCH_INTERLEAVE_MAX_PER_STORE = 12;
-export const SEARCH_API_ROUND_ROBIN_MAX_PER_STORE = 60;
+export const SEARCH_API_ROUND_ROBIN_MAX_PER_STORE = 12;
 
 export type ProductCard = {
   id: string;
@@ -182,7 +182,7 @@ export function interleaveByStoreRoundRobin<T>(
   items: readonly T[],
   storeKey: (item: T) => string,
   targetSize: number,
-  maxPerStore: number = SEARCH_API_ROUND_ROBIN_MAX_PER_STORE,
+  maxPerStore: number = Number.POSITIVE_INFINITY,
 ): T[] {
   const storeCount = new Set(
     items.map((item) => storeKey(item).trim().toLowerCase() || "unknown"),

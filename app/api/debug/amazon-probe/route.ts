@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import crypto from "node:crypto";
 import {
   isAmazonDirectEnabled,
   isAmazonConfigured,
@@ -24,13 +25,20 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const expectedToken = process.env.AMAZON_PROBE_TOKEN;
-  if (!expectedToken || url.searchParams.get("t") !== expectedToken) {
+  const providedToken = request.headers.get("x-amazon-probe-token") ?? "";
+  const expected = Buffer.from(expectedToken ?? "");
+  const provided = Buffer.from(providedToken);
+  if (
+    !expectedToken ||
+    expected.length !== provided.length ||
+    !crypto.timingSafeEqual(expected, provided)
+  ) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   await hydrateIntegrationCredentials();
 
-  const query = url.searchParams.get("q")?.trim() || "iPhone 15";
+  const query = (url.searchParams.get("q")?.trim() || "iPhone 15").slice(0, 120);
 
   const status = {
     directEnabled: isAmazonDirectEnabled(),
@@ -64,7 +72,7 @@ export async function GET(request: Request) {
       })),
     };
   } catch (err) {
-    results.searchResults = { error: err instanceof Error ? err.message : String(err) };
+    results.searchResults = { error: "Probe failed" };
   }
 
   try {
@@ -79,7 +87,7 @@ export async function GET(request: Request) {
       })),
     };
   } catch (err) {
-    results.scraperSearch = { error: err instanceof Error ? err.message : String(err) };
+    results.scraperSearch = { error: "Probe failed" };
   }
 
   try {
@@ -94,7 +102,7 @@ export async function GET(request: Request) {
       })),
     };
   } catch (err) {
-    results.scraperSearchEg = { error: err instanceof Error ? err.message : String(err) };
+    results.scraperSearchEg = { error: "Probe failed" };
   }
 
   // Datacenter-IP diagnostic: does Amazon even serve its homepage to this
@@ -133,7 +141,7 @@ export async function GET(request: Request) {
         warmedHasResults: warmed.includes("s-search-result"),
       };
     } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+      return { error: "Probe failed" };
     }
   })();
 
@@ -143,7 +151,7 @@ export async function GET(request: Request) {
       ? { ok: true, title: scraperProduct.title, price: scraperProduct.price, inStock: scraperProduct.inStock }
       : { ok: false, reason: "null/empty" };
   } catch (err) {
-    results.scraperProduct = { error: err instanceof Error ? err.message : String(err) };
+    results.scraperProduct = { error: "Probe failed" };
   }
 
   return NextResponse.json(results);

@@ -42,6 +42,7 @@ function toCoupons(rows: CouponWithStore[]): Coupon[] {
 }
 
 export async function getTopCoupons(limit = 4): Promise<ServiceResult<Coupon[]>> {
+  const now = new Date().toISOString();
   const supabase = createSupabaseAnonClient();
   if (!supabase) {
     return { data: [], error: "Supabase not configured" };
@@ -52,6 +53,8 @@ export async function getTopCoupons(limit = 4): Promise<ServiceResult<Coupon[]>>
     .select("*, stores!inner(*)")
     .eq("is_active", true)
     .eq("verified", true)
+    .gt("ends_at", now)
+    .neq("code", "NO CODE")
     .in("stores.slug", await allowedCouponStoreSlugs())
     .eq("stores.is_active", true)
     .order("discount_type", { ascending: false })
@@ -68,6 +71,7 @@ export async function getTopCoupons(limit = 4): Promise<ServiceResult<Coupon[]>>
 }
 
 export async function getAllCoupons(limit = 48): Promise<ServiceResult<Coupon[]>> {
+  const now = new Date().toISOString();
   const supabase = createSupabaseAnonClient();
   if (!supabase) {
     return { data: [], error: "Supabase not configured" };
@@ -77,6 +81,9 @@ export async function getAllCoupons(limit = 48): Promise<ServiceResult<Coupon[]>
     .from("coupons")
     .select("*, stores!inner(*)")
     .eq("is_active", true)
+    .eq("verified", true)
+    .gt("ends_at", now)
+    .neq("code", "NO CODE")
     .in("stores.slug", await allowedCouponStoreSlugs())
     .eq("stores.is_active", true)
     .order("discount_type", { ascending: false })
@@ -93,6 +100,7 @@ export async function getAllCoupons(limit = 48): Promise<ServiceResult<Coupon[]>
 }
 
 export async function getCouponsByStore(storeId: string): Promise<ServiceResult<Coupon[]>> {
+  const now = new Date().toISOString();
   const supabase = createSupabaseAnonClient();
   if (!supabase) {
     return { data: [], error: "Supabase not configured" };
@@ -103,6 +111,9 @@ export async function getCouponsByStore(storeId: string): Promise<ServiceResult<
     .select("*, stores!inner(*)")
     .eq("store_id", storeId)
     .eq("is_active", true)
+    .eq("verified", true)
+    .gt("ends_at", now)
+    .neq("code", "NO CODE")
     .in("stores.slug", await allowedCouponStoreSlugs())
     .eq("stores.is_active", true)
     .order("discount_type", { ascending: false })
@@ -118,6 +129,7 @@ export async function getCouponsByStore(storeId: string): Promise<ServiceResult<
 
 /** Real count of currently active blended-network coupons. */
 export async function getActiveCouponCount(): Promise<number> {
+  const now = new Date().toISOString();
   const supabase = createSupabaseAnonClient();
   if (!supabase) return 0;
 
@@ -125,6 +137,9 @@ export async function getActiveCouponCount(): Promise<number> {
     .from("coupons")
     .select("id, stores!inner(slug)", { count: "exact", head: true })
     .eq("is_active", true)
+    .eq("verified", true)
+    .gt("ends_at", now)
+    .neq("code", "NO CODE")
     .in("stores.slug", await allowedCouponStoreSlugs());
 
   if (error) return 0;

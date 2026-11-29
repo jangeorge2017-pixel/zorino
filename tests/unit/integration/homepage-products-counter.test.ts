@@ -51,6 +51,11 @@ function buildClient(result: {
     select: () => chain,
     eq: () => chain,
     in: () => chain,
+    not: () => chain,
+    neq: () => chain,
+    like: () => chain,
+    ilike: () => chain,
+    is: () => chain,
     then: (
       onFulfilled: (value: unknown) => unknown,
       onRejected?: (reason: unknown) => unknown,

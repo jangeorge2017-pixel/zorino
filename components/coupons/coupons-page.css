@@ -366,6 +366,18 @@
   color: var(--zor-text-muted);
 }
 
+.zor-coupons-page__card-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+  font-size: var(--zor-text-xs, 12px);
+  font-weight: var(--zor-weight-semibold);
+}
+
 .zor-coupons-page__card-min {
   margin: 0;
   font-size: var(--zor-text-sm);

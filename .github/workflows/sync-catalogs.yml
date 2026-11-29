@@ -14,6 +14,9 @@ on:
       - "supabase/**"
       - "package.json"
       - "package-lock.json"
+      - "coupons_feed.csv"
+      - "master_programms.xlsx"
+      - "data/**"
   schedule:
     - cron: "0 3,15 * * *"
   workflow_dispatch:
@@ -98,6 +101,29 @@ jobs:
           mkdir -p logs
           npx tsx scripts/sync-admitad-all.ts 2>&1 | tee logs/admitad-full-sweep.log
 
+      - name: Sync verified Admitad coupons
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          mkdir -p logs
+          npm run import:admitted 2>&1 | tee logs/coupons-admitad.log
+
+      - name: Sync verified AliExpress coupons
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ALIEXPRESS_APP_KEY: ${{ secrets.ALIEXPRESS_APP_KEY }}
+          ALIEXPRESS_APP_SECRET: ${{ secrets.ALIEXPRESS_APP_SECRET }}
+          ALIEXPRESS_TRACKING_ID: ${{ secrets.ALIEXPRESS_TRACKING_ID }}
+        run: |
+          mkdir -p logs
+          npm run coupons:aliexpress 2>&1 | tee logs/coupons-aliexpress.log
+
       - name: Purge broken product images
         continue-on-error: true
         env:
@@ -125,7 +151,7 @@ jobs:
           SYNC_BUDGET_MS: ${{ vars.SYNC_BUDGET_MS || '3000000' }}
           SYNC_GLOBAL_TIMEOUT_MS: ${{ vars.SYNC_GLOBAL_TIMEOUT_MS || '600000' }}
           SYNC_STORE_MAX_PRODUCTS: ${{ vars.SYNC_STORE_MAX_PRODUCTS || '3000' }}
-          SYNC_STORE_QUERIES: "${{ vars.SYNC_STORE_QUERIES || 'Refrigerator,Cooker,Gas Cooker,Washing Machine,Microwave,Air Fryer,Air Conditioner,Vacuum Cleaner,Blender,Clothes Iron,Perfume,Smart TV,iPhone,Samsung,Laptop,Headphones,iPhone Case,Samsung Note Case,Screen Protector,Charger' }}"
+          SYNC_STORE_QUERIES: "${{ vars.SYNC_STORE_QUERIES || 'Refrigerator,Cooker,Gas Cooker,Washing Machine,Microwave,Air Fryer,Air Conditioner,Vacuum Cleaner,Blender,Clothes Iron,Perfume,Smart TV,iPhone,Samsung Galaxy S24,Laptop,Headphones,Wireless Earbuds,iPhone Case,Samsung Note Case,Screen Protector,Charger,Smart Watch,Power Bank,Backpack,Sneakers,Coffee Machine,Water Heater,Electric Kettle,Kitchen Organizer,Gaming Console,Camera,Tablet,Portable Speaker,LED Strip Lights,Car Phone Holder,Portable Blender' }}"
           SYNC_STORE_CONCURRENCY: ${{ vars.SYNC_STORE_CONCURRENCY || '6' }}
           SYNC_SCRAPER_ENABLED: "1"
           SYNC_SCRAPER_AUTO: "1"
@@ -133,7 +159,7 @@ jobs:
           SYNC_SCRAPER_PAGES: ${{ vars.SYNC_SCRAPER_PAGES || '5' }}
           SYNC_SCRAPER_PAGE_SIZE: ${{ vars.SYNC_SCRAPER_PAGE_SIZE || '24' }}
           SYNC_SCRAPER_PAGE_TIMEOUT_MS: ${{ vars.SYNC_SCRAPER_PAGE_TIMEOUT_MS || '20000' }}
-          SYNC_SCRAPER_QUERIES: ${{ vars.SYNC_SCRAPER_QUERIES || '64' }}
+          SYNC_SCRAPER_QUERIES: ${{ vars.SYNC_SCRAPER_QUERIES || '80' }}
           SYNC_SCRAPER_MAX_PRODUCTS: ${{ vars.SYNC_SCRAPER_MAX_PRODUCTS || '3000' }}
           AMAZON_SCRAPER_ENGINE: playwright
           ALIEXPRESS_APP_KEY: ${{ secrets.ALIEXPRESS_APP_KEY }}

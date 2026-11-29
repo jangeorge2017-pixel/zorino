@@ -8,7 +8,7 @@ async function countTable(
   const supabase = createSupabaseAnonClient();
   if (!supabase) return 0;
 
-  let query = supabase.from(table).select("*", { count: "exact", head: true });
+  let query = supabase.from(table).select("id", { count: "exact", head: true });
   if (filter) {
     query = query.eq(filter.column, filter.value);
   }
@@ -27,7 +27,7 @@ async function countRealProducts(
 ): Promise<number> {
   const { count, error } = await supabase
     .from("lowest_prices_today")
-    .select("*", { count: "exact", head: true })
+    .select("product_id", { count: "exact", head: true })
     .eq("country_code", "US")
     .eq("currency", "USD");
 
