@@ -140,16 +140,40 @@ describe("in-memory search pool cache", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  it("bounds the memory cache to 300 entries with least-recently-used eviction", async () => {
+  it("keeps display-critical metadata in the slim memory projection", async () => {
+    vi.spyOn(cacheStore, "isPersistentSearchCacheEnabled").mockReturnValue(false);
+    vi.spyOn(engine, "searchProducts").mockResolvedValue([dbItem("ebay")]);
+    const query = `slim-memory-${Date.now()}`;
+
+    await buildAndCacheSearchResult(query, 10);
+    const cached = await getCachedSearchResult(query, 10);
+
+    expect(cached?.[0]).toMatchObject({
+      id: "db-ebay",
+      name: "Wireless Earbuds Bluetooth 5.3",
+      imageSrc: "https://img.alicdn.com/imgextra/fixture-db-01.jpg",
+      price: 39.99,
+      originalPrice: 59.99,
+      store: "ebay",
+      storeSlug: "ebay",
+      rating: 4.5,
+      reviewCount: 120,
+      currency: "USD",
+      countryCode: "US",
+      affiliateUrl: "https://example.com/ebay/earbuds",
+    });
+  });
+
+  it("bounds the memory cache to 40 entries with least-recently-used eviction", async () => {
     vi.spyOn(cacheStore, "isPersistentSearchCacheEnabled").mockReturnValue(false);
     vi.spyOn(engine, "searchProducts").mockImplementation(async () => [cacheItem("ebay")]);
 
-    for (let index = 0; index < 300; index += 1) {
+    for (let index = 0; index < 40; index += 1) {
       await buildAndCacheSearchResult(`lru-${index}`, 10);
     }
     expect(await getCachedSearchResult("lru-0", 10)).not.toBeNull();
 
-    await buildAndCacheSearchResult("lru-300", 10);
+    await buildAndCacheSearchResult("lru-40", 10);
 
     expect(await getCachedSearchResult("lru-0", 10)).not.toBeNull();
     expect(await getCachedSearchResult("lru-1", 10)).toBeNull();

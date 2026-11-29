@@ -34,15 +34,15 @@ services:
     # exits 1. `next build` sets NODE_ENV=production itself.
     # Build and runtime memory are intentionally separated: npm run build uses
     # NODE_OPTIONS=--max-old-space-size=320 so compilation fits the 512MB container,
-    # while the NODE_OPTIONS env var below stays at 256MB for the standalone
-    # runtime server (~100-160MB RSS under the same ceiling).
+    # while the runtime old-space cap is 200MB to leave native-allocation headroom
+    # for the standalone server (~100-160MB RSS under the same ceiling).
     buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
-    startCommand: npm run start
+    startCommand: NODE_OPTIONS=--max-old-space-size=200 npm run start
     envVars:
       - key: NODE_VERSION
         value: "22"
       - key: NODE_OPTIONS
-        value: --max-old-space-size=256
+        value: --max-old-space-size=200
       - key: WEB_SUPABASE_ONLY
         value: "1"
       - key: HOMEPAGE_LIVE_FETCH

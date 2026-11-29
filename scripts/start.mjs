@@ -8,7 +8,7 @@ if (!existsSync(standaloneServer)) {
   process.exit(1);
 }
 
-const nodeOptions = "--max-old-space-size=256";
+const nodeOptions = "--max-old-space-size=200";
 
 const child = spawn(process.execPath, [standaloneServer], {
   stdio: "inherit",
