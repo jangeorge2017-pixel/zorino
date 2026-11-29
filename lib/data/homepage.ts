@@ -1,5 +1,4 @@
 import { unstable_cache } from "next/cache";
-import { cookies } from "next/headers";
 import { getCategories } from "@/services/categories";
 import {
   getTopCoupons as fetchTopCoupons,
@@ -23,7 +22,6 @@ import {
   type FeaturedCouponBrand,
 } from "@/lib/zorino-home/featured-coupon-brands";
 import { withFallbackCategories } from "@/lib/zorino-home/presentation";
-import { INTL_COOKIE_CURRENCY } from "@/lib/international/cookies";
 import { isSupportedCurrency, type CurrencyCode } from "@/lib/international/config";
 import { formatCurrency as formatCurrencyValue } from "@/lib/international/format";
 import type { ListingCondition, ProductCard } from "@/lib/search/types";
@@ -85,21 +83,9 @@ function formatExactCount(count: number): string {
   return count.toLocaleString("en-US");
 }
 
-/** Hero orbit cards are server-formatted — honor the visitor's currency cookie. */
-async function getDisplayCurrencyCode(): Promise<string> {
-  try {
-    const cookieStore = await cookies();
-    const cookieCurrency = cookieStore.get(INTL_COOKIE_CURRENCY)?.value;
-    if (cookieCurrency && isSupportedCurrency(cookieCurrency)) return cookieCurrency;
-  } catch {
-    // Cookies unavailable (e.g. during static generation) — fall back to USD.
-  }
-  return "USD";
-}
-
-async function formatCurrency(amount: number, currencyCode?: string): Promise<string> {
-  const code = currencyCode ?? (await getDisplayCurrencyCode());
-  return formatCurrencyValue(amount, code);
+function formatCurrency(amount: number, currencyCode: string): string {
+  if (!isSupportedCurrency(currencyCode)) return `${amount.toFixed(2)} ${currencyCode}`;
+  return formatCurrencyValue(amount, currencyCode);
 }
 
 function couponToCard(coupon: Awaited<ReturnType<typeof fetchTopCoupons>>["data"][number]): TopCouponCard {
@@ -170,7 +156,6 @@ export async function getCouponsForPage() {
 export async function getHeroFloatingProducts(): Promise<FloatingProductCard[]> {
   const deals = await getTrendingDeals(4);
   const positions = HERO_ORBIT_POSITIONS;
-  const currencyCode = await getDisplayCurrencyCode();
 
   return Promise.all(
     positions.map(async (position, index) => {
@@ -203,8 +188,8 @@ export async function getHeroFloatingProducts(): Promise<FloatingProductCard[]> 
       return {
         imageSrc: deal.imageSrc,
         discount: deal.discount > 0 ? `-${Math.round(deal.discount)}%` : "",
-        price: await formatCurrency(deal.price, currencyCode),
-        original: await formatCurrency(deal.originalPrice, currencyCode),
+        price: formatCurrency(deal.price, deal.currency),
+        original: formatCurrency(deal.originalPrice, deal.currency),
         position,
         href,
         external,

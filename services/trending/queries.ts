@@ -197,6 +197,7 @@ async function productToTrendingCard(
     rankingType,
     rank,
     countryCode,
+    affiliateUrl: lowest?.externalUrl ?? product.affiliateUrl ?? undefined,
   };
 }
 

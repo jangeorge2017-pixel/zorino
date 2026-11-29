@@ -4,6 +4,7 @@ import type { ProductionProviderId } from "@/lib/integration/constants";
 import { getSyncStoreMeta, searchProviderToProductionId } from "@/lib/integration/provider-context";
 import { isUsableRemoteProductImageUrl, normalizeProductImageUrl } from "@/lib/images/product-image";
 import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
+import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
 
 /** Curated queries that feed homepage widgets from the same search engine as /search. */
 export const HOMEPAGE_SEARCH_QUERIES = [
@@ -105,7 +106,7 @@ export async function fetchCatalogFromSearchEngine(): Promise<NormalizedCatalogI
       // merchant/affiliate destination — mirroring the DB catalog rules.
       if (!isUsableRemoteProductImageUrl(row.imageSrc)) continue;
       if (!row.price || row.price <= 0) continue;
-      if (!row.affiliateUrl) continue;
+      if (!isValidProductDestinationUrl(row.affiliateUrl)) continue;
       seen.add(row.id);
       items.push(searchResultToCatalogItem(row));
     }

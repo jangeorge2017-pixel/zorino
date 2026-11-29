@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import HomeProductCard from "@/components/HomeProductCard";
+import { buildAffiliateRedirectPath } from "@/lib/affiliate/generate";
+import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { trackProductInteraction } from "@/lib/trending/track-client";
 import type { TrendingProductCard } from "@/lib/types/entities";
 
@@ -37,6 +39,16 @@ export default function TrendingProductCardView({
     });
   };
 
+  const destination = resolveProductDestination(product.affiliateUrl);
+  if (!destination) return null;
+  const shopHref = buildAffiliateRedirectPath({
+    productId: String(product.productId ?? product.id),
+    storeSlug: product.store,
+    destinationUrl: destination,
+    source: "trending_section",
+    countryCode: product.countryCode,
+  });
+
   return (
     <HomeProductCard
       variant="trending-products"
@@ -46,6 +58,7 @@ export default function TrendingProductCardView({
       emoji={product.emoji}
       price={product.price}
       originalPrice={product.originalPrice}
+      currency={product.currency}
       discount={product.discount}
       rating={product.rating}
       reviewCount={product.reviews}
@@ -58,6 +71,8 @@ export default function TrendingProductCardView({
       trendingBadge={product.badge}
       updatedLabel="Trending now"
       sparklineId={product.id}
+      shopHref={shopHref}
+      shopExternal
       onShopClick={handleClick}
     />
   );

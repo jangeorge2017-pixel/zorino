@@ -19,6 +19,7 @@ import {
   isUsableRemoteProductImageUrl,
   PRODUCT_IMAGE_PLACEHOLDER,
 } from "@/lib/images/product-image";
+import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { balanceFlatMarketplaceList } from "@/lib/search/marketplace-balance";
 import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
 import { STUB_PROVIDER_IDS } from "@/lib/providers/registry";
@@ -212,6 +213,14 @@ async function computeMergedCatalog(): Promise<{
       // Amazon US/EG, CJdropshipping, Admitad) are never excluded here.
       const activeFiltered = merged.filter((item) => {
         if (!isUsableRemoteProductImageUrl(item.imageUrl)) return false;
+        if (
+          !resolveProductDestination(
+            item.offers[0]?.affiliateUrl,
+            item.offers[0]?.productUrl,
+          )
+        ) {
+          return false;
+        }
         const providerId = resolveMarketplaceId(
           item.providerIds[0] ?? item.offers[0]?.providerId ?? "unknown",
         );
@@ -240,8 +249,15 @@ async function computeMergedCatalog(): Promise<{
       const { items } = await fetchMergedCatalog();
       // Apply the same image, viability + completeness gate to the
       // comparison-engine fallback.
-      const usableFallback = items.filter((item) =>
-        isUsableRemoteProductImageUrl(item.imageUrl),
+      const usableFallback = items.filter(
+        (item) =>
+          isUsableRemoteProductImageUrl(item.imageUrl) &&
+          Boolean(
+            resolveProductDestination(
+              item.offers[0]?.affiliateUrl,
+              item.offers[0]?.productUrl,
+            ),
+          ),
       );
       const outcome = resolveCatalogSnapshot(usableFallback, complete);
       return { items: outcome.items, complete: outcome.healthy };

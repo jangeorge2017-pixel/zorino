@@ -112,6 +112,8 @@ function LowestPriceCard({ item }: { item: LowestPriceTodayItem }) {
     });
   }, [item.productId, item.countryCode]);
 
+  if (!shopUrl) return null;
+
   const handleShopClick = () => {
     if (!item.productId) return;
     trackProductInteraction({
@@ -131,6 +133,7 @@ function LowestPriceCard({ item }: { item: LowestPriceTodayItem }) {
       emoji={item.emoji}
       price={item.lowestPrice}
       originalPrice={item.originalPrice}
+      currency={item.currency}
       discount={item.discountPercent}
       storeName={item.storeName}
       storeInitial={item.provider.charAt(0).toUpperCase()}

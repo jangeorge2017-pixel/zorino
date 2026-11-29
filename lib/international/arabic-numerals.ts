@@ -82,20 +82,22 @@ export type ArabicPriceParts = {
  * separate currency `symbol` run. The symbol is kept strictly OUTSIDE the
  * digit pool so the bidi algorithm can never reorder `ج.م.` inside the price.
  *
- * The amount is always forced to a whole integer with Math.round() and the
- * whole number is formatted with a standard thousands comma before being
- * converted to Arabic-Indic numerals:
+ * The amount is rounded to a whole integer unless the caller opts into
+ * fractional digits, then formatted with a standard thousands comma before
+ * being converted to Arabic-Indic numerals:
  *   35402.58 -> ٣٥،٤٠٣
  *   94200    -> ٩٤،٢٠٠
  */
 export function toArabicPriceParts(
   amount: number,
   currencyCode: string,
+  options?: { maximumFractionDigits?: number },
 ): ArabicPriceParts {
-  const whole = Math.round(amount);
+  const maximumFractionDigits = options?.maximumFractionDigits ?? 0;
   const latin = new Intl.NumberFormat("en-US", {
-    maximumFractionDigits: 0,
-  }).format(whole);
+    minimumFractionDigits: maximumFractionDigits,
+    maximumFractionDigits,
+  }).format(amount);
   return {
     number: toArabicNumerals(latin),
     symbol: extractCurrencySymbol(currencyCode),

@@ -7,7 +7,7 @@ import ProductCardMedia from "@/components/ProductCardMedia";
 import ProductCardActions from "@/components/ProductCardActions";
 import WishlistButton from "@/components/WishlistButton";
 import { buildAffiliateRedirectPath } from "@/lib/affiliate/generate";
-import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
+import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
 import type { Locale } from "@/i18n/config";
 import PriceText from "@/components/international/PriceText";
@@ -30,7 +30,9 @@ export type ListingProductCardData = {
   storeLogoInitial?: string;
   category?: string;
   inStock?: boolean;
+  currency?: string;
   affiliateUrl?: string;
+  productUrl?: string;
 };
 
 type ListingProductCardProps = {
@@ -76,6 +78,9 @@ export default function ListingProductCard({
 
   if (!isUsableRemoteProductImageUrl(product.imageSrc)) return null;
 
+  const destination = resolveProductDestination(product.affiliateUrl, product.productUrl);
+  if (!destination) return null;
+
   const discount =
     product.discount ??
     (product.originalPrice && product.originalPrice > product.price
@@ -84,15 +89,12 @@ export default function ListingProductCard({
 
   const salesLabel = product.salesCount ?? product.reviewCount;
   const marketplace = marketplaceBadgeLabel(product.storeSlug, product.store);
-  const merchantDestination = product.affiliateUrl?.trim();
-  const shopHref = merchantDestination && isValidProductDestinationUrl(merchantDestination)
-    ? buildAffiliateRedirectPath({
-        productId: product.id,
-        storeSlug: product.storeSlug || "unknown",
-        destinationUrl: merchantDestination,
-        source: "search",
-      })
-    : undefined;
+  const shopHref = buildAffiliateRedirectPath({
+    productId: product.id,
+    storeSlug: product.storeSlug || "unknown",
+    destinationUrl: destination,
+    source: "search",
+  });
 
   const discountBadge =
     discount > 0 ? (
@@ -165,10 +167,11 @@ export default function ListingProductCard({
         </div>
 
         <div className="deal-pricing">
-          <PriceText amount={product.price} className="deal-price" />
+          <PriceText amount={product.price} currency={product.currency} className="deal-price" />
           {product.originalPrice && product.originalPrice > product.price && (
             <PriceText
               amount={product.originalPrice}
+              currency={product.currency}
               className="deal-original"
             />
           )}

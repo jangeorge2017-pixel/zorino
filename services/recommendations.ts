@@ -19,6 +19,8 @@ export type RecommendedProductCard = {
   reviewCount: number;
   storeName: string;
   reason: string;
+  currency: string;
+  affiliateUrl?: string | null;
 };
 
 function importedProductQuery(supabase: NonNullable<ReturnType<typeof createSupabaseAnonClient>>) {
@@ -55,6 +57,8 @@ async function toRecommendedCard(
     reviewCount: product.reviewCount,
     storeName: lowest?.store?.name ?? "Zorino",
     reason,
+    currency: lowest?.currency ?? product.currency,
+    affiliateUrl: lowest?.externalUrl ?? product.affiliateUrl ?? undefined,
   };
 }
 
@@ -129,18 +133,20 @@ export async function getPersonalizedRecommendations(
         .slice(0, limit)
         .map((t) => ({
           id: t.productId!,
-        slug: t.slug,
-        name: t.name,
-        imageUrl: t.imageSrc,
-        emoji: t.emoji,
-        price: t.price,
-        originalPrice: t.originalPrice,
-        discount: t.discount,
-        rating: t.rating,
-        reviewCount: t.reviews,
-        storeName: t.store,
-        reason: "Trending for you",
-      })),
+          slug: t.slug,
+          name: t.name,
+          imageUrl: t.imageSrc,
+          emoji: t.emoji,
+          price: t.price,
+          originalPrice: t.originalPrice,
+          discount: t.discount,
+          rating: t.rating,
+          reviewCount: t.reviews,
+          storeName: t.store,
+          reason: "Trending for you",
+          currency: t.currency,
+          affiliateUrl: t.affiliateUrl ?? undefined,
+        })),
       error: null,
     };
   }

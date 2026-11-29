@@ -43,6 +43,8 @@ type DbRow = {
   provider: string;
   country_code: string;
   currency: string;
+  affiliate_url: string;
+  external_url: string | null;
 };
 
 /**
@@ -85,6 +87,8 @@ function makeRows(): DbRow[] {
       provider: "aliexpress",
       country_code: "US",
       currency: "USD",
+      affiliate_url: `https://go.example/acc-${String(i).padStart(3, "0")}`,
+      external_url: null,
     });
   }
   for (let i = 0; i < 60; i++) {
@@ -99,6 +103,8 @@ function makeRows(): DbRow[] {
       provider: "ebay",
       country_code: "US",
       currency: "USD",
+      affiliate_url: `https://go.example/phone-${String(i).padStart(3, "0")}`,
+      external_url: null,
     });
   }
   return rows;

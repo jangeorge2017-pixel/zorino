@@ -42,13 +42,13 @@ import type {
 } from "@/lib/search/types";
 import {
   interleaveByStore,
-  isUsableProductUrl,
   MAX_PRODUCTS_PER_STORE,
   SEARCH_BROAD_MAX_PRODUCTS_PER_STORE,
   SEARCH_ENGINE_DEFAULTS,
 } from "@/lib/search/types";
 import type { SearchResultItem } from "@/lib/data/homepage";
 import type { CurrencyCode } from "@/lib/international/config";
+import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
 
 export type GlobalSearchOptions = {
   limit?: number;
@@ -996,7 +996,7 @@ export async function searchProducts(
     .filter(
       (item) =>
         isUsableRemoteProductImageUrl(item.imageSrc) &&
-        isUsableProductUrl(item.affiliateUrl),
+        isValidProductDestinationUrl(item.affiliateUrl),
     );
 
   const cappedHead = interleaved.slice(0, SEARCH_ENGINE_DEFAULTS.PAGE_SIZE);

@@ -20,6 +20,7 @@ import {
   isUsableRemoteProductImageUrl,
   normalizeProductImageUrl,
 } from "@/lib/images/product-image";
+import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { getSearchCacheVersion } from "@/lib/search/cache-version";
 import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
 import { storeRoundRobinKey, toProductCard } from "@/lib/search/types";
@@ -379,9 +380,13 @@ function inferCategoryFromName(name: string): string {
   return "electronics";
 }
 
+function hasUsableRowDestination(row: LowestPriceRow): boolean {
+  return Boolean(resolveProductDestination(row.affiliate_url, row.external_url));
+}
+
 function rowToCatalogItem(row: LowestPriceRow): NormalizedCatalogItem {
   const providerId = resolveMarketplaceId(row.provider ?? row.store_name) as ProductionProviderId;
-  const affiliateUrl = row.affiliate_url ?? row.external_url ?? "";
+  const affiliateUrl = resolveProductDestination(row.affiliate_url, row.external_url) ?? "";
   const originalPrice = Number(row.original_price ?? row.lowest_price);
   const price = Number(row.lowest_price);
   const discount =
@@ -674,7 +679,8 @@ export async function getCatalogItemsFromDatabase(): Promise<NormalizedCatalogIt
           row.image_url &&
           // Reject rows whose image normalizes to the placeholder (empty,
           // http-only, or invalid URLs all land there) â€” never placeholder cards.
-          isUsableRemoteProductImageUrl(row.image_url)
+          isUsableRemoteProductImageUrl(row.image_url) &&
+          hasUsableRowDestination(row)
         ) {
           collected.push(row);
         }
@@ -1164,7 +1170,7 @@ export function resetCatalogViabilityForTests(): void {
 
 function rowToSearchResultItem(row: LowestPriceRow): SearchResultItem {
   const providerId = resolveMarketplaceId(row.provider ?? row.store_name);
-  const affiliateUrl = row.affiliate_url ?? row.external_url ?? "";
+  const affiliateUrl = resolveProductDestination(row.affiliate_url, row.external_url) ?? "";
   const originalPrice = Number(row.original_price ?? row.lowest_price);
   const price = Number(row.lowest_price);
   const discount =
@@ -1321,6 +1327,7 @@ export async function getSyncedStoreResultsFromDatabase(
         row.product_name &&
         row.image_url &&
         isUsableRemoteProductImageUrl(row.image_url) &&
+        hasUsableRowDestination(row) &&
         passesStrictTitle(row.product_name, strictIntent),
     );
     const rows = selectStrictTierRows(usableRows, groups);
@@ -1400,6 +1407,7 @@ async function loadSearchResultsFromDatabase(
   const usableRows = candidateRows.filter((row) => {
     if (!row.product_name || !row.image_url) return false;
     if (!isUsableRemoteProductImageUrl(row.image_url)) return false;
+    if (!hasUsableRowDestination(row)) return false;
     if (seenProductIds.has(row.product_id)) return false;
     seenProductIds.add(row.product_id);
     return passesStrictTitle(row.product_name, strictIntent);
@@ -1595,6 +1603,7 @@ async function loadDeviceSearchCountFromDatabase(
       row.product_name &&
       row.image_url &&
       isUsableRemoteProductImageUrl(row.image_url) &&
+      hasUsableRowDestination(row) &&
       passesStrictDeviceGuard(
         row.product_name,
         Number(row.lowest_price),
@@ -1864,6 +1873,7 @@ async function loadSearchResultsFromDatabasePaged(
         row.product_name &&
         row.image_url &&
         isUsableRemoteProductImageUrl(row.image_url) &&
+        hasUsableRowDestination(row) &&
         passesStrictTitle(row.product_name, strictIntent) &&
         passesStrictDeviceGuard(
           row.product_name,
@@ -1914,6 +1924,7 @@ async function loadSearchResultsFromDatabasePaged(
       row.product_name &&
       row.image_url &&
       isUsableRemoteProductImageUrl(row.image_url) &&
+      hasUsableRowDestination(row) &&
       passesStrictTitle(row.product_name, strictIntent),
   );
 

@@ -10,6 +10,7 @@ import {
   normalizeProductImageUrl,
 } from "@/lib/images/product-image";
 import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
+import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
 
 export const MAX_PRODUCTS_PER_STORE = 5;
 export const SEARCH_BROAD_MAX_PRODUCTS_PER_STORE = 20;
@@ -82,7 +83,7 @@ export function toProductCard(input: ProductCardSource): ProductCard | null {
   const productUrl = normalizeHttpsProductUrl(
     input.product_url ?? input.productUrl ?? input.affiliate_url ?? input.affiliateUrl,
   );
-  if (!productUrl) return null;
+  if (!productUrl || !isValidProductDestinationUrl(productUrl)) return null;
 
   const title = (input.title ?? input.name)?.trim();
   if (!title) return null;

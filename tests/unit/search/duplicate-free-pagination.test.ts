@@ -66,6 +66,8 @@ type DbRow = {
   provider: string;
   country_code: string;
   currency: string;
+  affiliate_url: string;
+  external_url: string | null;
 };
 
 const PROVIDERS = ["aliexpress", "ebay", "admitad", "cjdropshipping"];
@@ -83,6 +85,8 @@ function makeRows(count = 417): DbRow[] {
     provider: PROVIDERS[i % PROVIDERS.length],
     country_code: "US",
     currency: "USD",
+    affiliate_url: `https://go.example/${String(i).padStart(4, "0")}`,
+    external_url: null,
   }));
 }
 

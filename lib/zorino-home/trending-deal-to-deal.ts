@@ -27,7 +27,7 @@ export function trendingDealToDeal(
     discountType: "percentage",
     price: card.price,
     originalPrice: card.originalPrice,
-    currency: "USD",
+    currency: card.currency,
     isFeatured:
       options.featured ??
       (card.badge === "hot" ||
@@ -45,7 +45,7 @@ export function trendingDealToDeal(
       emoji: card.emoji,
       rating: card.rating,
       reviewCount: card.reviews,
-      currency: "USD",
+      currency: card.currency,
       inStock: true,
       tags: [],
       isActive: true,

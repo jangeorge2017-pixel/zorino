@@ -421,6 +421,7 @@ export default function SearchPageClient({
                       storeSlug: product.storeSlug,
                       category: product.category,
                       inStock: product.inStock,
+                      currency: product.currency,
                       affiliateUrl: product.affiliateUrl,
                     }}
                   />

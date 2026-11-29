@@ -30,6 +30,7 @@ export type HomeProductCardProps = {
   emoji?: string;
   price: number;
   originalPrice?: number;
+  currency?: string;
   discount?: number;
   rating?: number;
   reviewCount?: number;
@@ -74,6 +75,7 @@ export default function HomeProductCard({
   emoji = "🛍️",
   price,
   originalPrice,
+  currency,
   discount = 0,
   rating,
   reviewCount,
@@ -179,14 +181,14 @@ export default function HomeProductCard({
 
         <div className="home-product-pricing-block">
           <div className="deal-pricing">
-            <PriceText amount={price} className="deal-price" />
+            <PriceText amount={price} currency={currency} className="deal-price" />
             {showOriginal ? (
-              <PriceText amount={originalPrice!} className="deal-original" />
+              <PriceText amount={originalPrice!} currency={currency} className="deal-original" />
             ) : null}
           </div>
           {!referenceDealCard && savingsAmount > 0 ? (
             <p className="home-product-savings">
-              {tCommon("save")} <PriceText amount={savingsAmount} />
+              {tCommon("save")} <PriceText amount={savingsAmount} currency={currency} />
             </p>
           ) : null}
         </div>

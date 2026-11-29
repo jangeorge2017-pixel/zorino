@@ -2,6 +2,8 @@
 
 import HomeProductCard from "@/components/HomeProductCard";
 import HomeSectionHeader from "@/components/HomeSectionHeader";
+import { buildAffiliateRedirectPath } from "@/lib/affiliate/generate";
+import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { HOME_SECTIONS } from "@/lib/homepage/sections";
 import type { RecommendedProductCard } from "@/services/recommendations";
 
@@ -43,27 +45,40 @@ export default function RecommendedProductsSection({
       />
 
       <div className="trending-products-grid">
-        {products.map((product) => (
-          <HomeProductCard
-            key={product.id}
-            variant={variant}
-            productId={product.id}
-            name={product.name}
-            imageSrc={product.imageUrl}
-            emoji={product.emoji}
-            price={product.price}
-            originalPrice={product.originalPrice}
-            discount={product.discount}
-            rating={product.rating}
-            reviewCount={product.reviewCount}
-            storeName={product.storeName}
-            storeInitial={product.storeName.charAt(0).toUpperCase()}
-            storesCompared={2}
-            shippingTime="3–6 days"
-            reason={product.reason}
-            dynamicBadge={variant === "recommended-products" ? "editor-pick" : undefined}
-          />
-        ))}
+        {products.map((product) => {
+          const destination = resolveProductDestination(product.affiliateUrl);
+          if (!destination) return null;
+          const shopHref = buildAffiliateRedirectPath({
+            productId: product.id,
+            storeSlug: product.storeName,
+            destinationUrl: destination,
+            source: variant,
+          });
+          return (
+            <HomeProductCard
+              key={product.id}
+              variant={variant}
+              productId={product.id}
+              name={product.name}
+              imageSrc={product.imageUrl}
+              emoji={product.emoji}
+              price={product.price}
+              originalPrice={product.originalPrice}
+              currency={product.currency}
+              discount={product.discount}
+              rating={product.rating}
+              reviewCount={product.reviewCount}
+              storeName={product.storeName}
+              storeInitial={product.storeName.charAt(0).toUpperCase()}
+              storesCompared={2}
+              shippingTime="3–6 days"
+              reason={product.reason}
+              dynamicBadge={variant === "recommended-products" ? "editor-pick" : undefined}
+              shopHref={shopHref}
+              shopExternal
+            />
+          );
+        })}
       </div>
     </section>
   );

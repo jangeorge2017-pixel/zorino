@@ -7,37 +7,29 @@ import {
   toArabicPriceParts,
   toLatinNumerals,
 } from "@/lib/international/arabic-numerals";
+import { isSupportedCurrency } from "@/lib/international/config";
+import { formatCurrency as formatCurrencyValue } from "@/lib/international/format";
 
 type PriceTextProps = {
   amount: number;
+  currency?: string;
   className?: string;
 };
 
-/**
- * Locale-aware price renderer used by every product card.
- *
- * EN — single standard Western run (`31,353.80 EGP`).
- *
- * AR — bulletproof plain-inline-block layout. No unicode-bidi, no flexbox:
- *        <span dir="rtl" style="display:inline-block">
- *          <span style="direction:ltr;display:inline-block">٣٥،٤٠٢</span>
- *          <span style="margin-right:4px">ج.م.</span>
- *        </span>
- *   The amount is forced to a whole integer with Math.round() first, so
- *   piastres never render (`35402.58` -> `٣٥،٤٠٣`). The digit span pins
- *   direction:ltr on an inline-block (an atomic inline the bidi algorithm
- *   cannot reorder from the inside), and the currency sits beside it in the
- *   RTL flow with a 4px gap.
- */
-export default function PriceText({ amount, className }: PriceTextProps) {
+export default function PriceText({ amount, currency, className }: PriceTextProps) {
   const locale = useLocale() as Locale;
-  const { formatPrice, currency } = useIntlPreferences();
+  const { currency: activeCurrency } = useIntlPreferences();
+  const priceCurrency =
+    currency && isSupportedCurrency(currency) ? currency : activeCurrency.code;
 
   if (locale !== "ar") {
-    return <span className={className}>{toLatinNumerals(formatPrice(amount))}</span>;
+    const formatted = formatCurrencyValue(amount, priceCurrency, { locale: "en" });
+    return <span className={className}>{toLatinNumerals(formatted)}</span>;
   }
 
-  const parts = toArabicPriceParts(Math.round(amount), currency.code);
+  const parts = toArabicPriceParts(amount, priceCurrency, {
+    maximumFractionDigits: priceCurrency === "USD" ? 2 : 0,
+  });
   return (
     <span className={className} dir="rtl" style={{ display: "inline-block" }}>
       <span style={{ direction: "ltr", display: "inline-block" }}>{parts.number}</span>

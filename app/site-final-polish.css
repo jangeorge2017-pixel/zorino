@@ -678,45 +678,9 @@ html[dir] .zh-orbit-card__title {
     display: none !important;
   }
 
-  html[dir] .zh-page .zh-hero-orbit-in-strip .zh-orbit-card__media::after {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto;
-    height: 34px;
-    z-index: 1;
-    pointer-events: none;
-    background: linear-gradient(to bottom, rgba(15, 23, 42, 0.88), rgba(15, 23, 42, 0));
-  }
-
   html[dir] .zh-page .zh-hero-orbit-in-strip .zh-orbit-card__discount,
   html[dir] .zh-page .zh-hero-orbit-in-strip .zh-orbit-card__prices {
     z-index: 3 !important;
-  }
-
-  html[dir] .zh-page .zh-hero-orbit-in-strip .zh-orbit-card__title {
-    display: block !important;
-    position: absolute !important;
-    top: 0 !important;
-    inset-inline: 3px !important;
-    height: 56px !important;
-    padding-top: 28px !important;
-    box-sizing: border-box !important;
-    z-index: 2 !important;
-    pointer-events: none !important;
-  }
-
-  html[dir] .zh-page .zh-hero-orbit-in-strip .zh-orbit-card__title-text {
-    display: -webkit-box !important;
-    -webkit-line-clamp: 2 !important;
-    -webkit-box-orient: vertical !important;
-    overflow: hidden;
-    max-height: 26px;
-    color: #fff7ed !important;
-    font-size: 9px !important;
-    font-weight: 700 !important;
-    line-height: 1.2 !important;
-    text-align: center !important;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85) !important;
   }
 
   html[dir] .zh-page .zh-section-header__actions,

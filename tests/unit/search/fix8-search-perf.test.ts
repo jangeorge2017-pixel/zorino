@@ -59,8 +59,8 @@ function aliexpressListing(): RawProviderListing {
     rating: 4.7,
     reviewCount: 320,
     inStock: true,
-    productUrl: "https://www.aliexpress.com/item/fixture-al-s25.html",
-    affiliateUrl: "https://s.click.aliexpress.com/e/fixture-al-s25",
+    productUrl: "https://www.aliexpress.com/item/100000000001.html",
+    affiliateUrl: "https://s.click.aliexpress.com/e/_ABC123",
     countryCode: "US",
   };
 }

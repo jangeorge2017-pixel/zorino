@@ -2,11 +2,22 @@ import HomeProductCard from "@/components/HomeProductCard";
 import ReferenceSectionHeader from "@/components/ReferenceSectionHeader";
 import DealsCarousel from "@/components/DealsCarousel";
 import { HOME_SECTIONS } from "@/lib/homepage/sections";
+import { buildAffiliateRedirectPath } from "@/lib/affiliate/generate";
+import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { getTrendingDeals } from "@/lib/data/homepage";
 import { getProductBadgesMap } from "@/services/trending/queries";
 import type { TrendingDealCard } from "@/lib/types/entities";
 
 function DealCard({ deal }: { deal: TrendingDealCard }) {
+  const destination = resolveProductDestination(deal.affiliateUrl);
+  if (!destination) return null;
+  const shopHref = buildAffiliateRedirectPath({
+    productId: String(deal.productId ?? deal.id),
+    storeSlug: deal.store,
+    destinationUrl: destination,
+    source: "trending_deals_reference",
+  });
+
   return (
     <HomeProductCard
       variant="trending-deals"
@@ -16,6 +27,7 @@ function DealCard({ deal }: { deal: TrendingDealCard }) {
       emoji={deal.emoji}
       price={deal.price}
       originalPrice={deal.originalPrice}
+      currency={deal.currency}
       discount={deal.discount}
       rating={deal.rating}
       reviewCount={deal.reviews}
@@ -29,7 +41,8 @@ function DealCard({ deal }: { deal: TrendingDealCard }) {
       dynamicBadge="price-dropped"
       updatedLabel={`Updated ${deal.updatedMins} min ago`}
       sparklineId={deal.id}
-      compareOnly
+      shopHref={shopHref}
+      shopExternal
       hideQuickActions
       referenceDealCard
     />

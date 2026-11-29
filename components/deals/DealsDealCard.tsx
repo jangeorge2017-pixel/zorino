@@ -29,12 +29,14 @@ export default function DealsDealCard({
           emoji: deal.product?.emoji ?? undefined,
           price: deal.price,
           originalPrice: deal.originalPrice,
+          currency: deal.product?.currency ?? deal.currency,
           discount: Math.round(deal.discount),
           rating: deal.product?.rating ?? undefined,
           reviewCount: deal.product?.reviewCount ?? undefined,
           store: deal.store?.name ?? undefined,
           storeSlug: deal.store?.slug ?? undefined,
-          affiliateUrl: deal.product?.affiliateUrl ?? deal.affiliateUrl ?? undefined,
+          affiliateUrl: deal.product?.affiliateUrl ?? undefined,
+          productUrl: deal.affiliateUrl ?? undefined,
         }}
         showWishlist
         featuredLabel={deal.isFeatured ? featuredLabel : undefined}

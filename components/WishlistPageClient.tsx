@@ -122,6 +122,7 @@ export default function WishlistPageClient({
                   store: product.store,
                   storeSlug: product.storeSlug,
                   inStock: product.inStock,
+                  currency: product.currency,
                   affiliateUrl: product.affiliateUrl,
                   salesCount: product.salesCount,
                 }}
