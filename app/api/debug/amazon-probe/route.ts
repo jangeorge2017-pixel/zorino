@@ -15,14 +15,6 @@ import { amazonSearchConnector } from "@/lib/search/connectors/amazon";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
 
 export async function GET(request: Request) {
-  if (isWebSupabaseOnly()) {
-    return NextResponse.json({
-      ok: true,
-      mode: "web-supabase-only",
-      skipped: "Live provider probing runs in GitHub Actions; web service serves Supabase reads only.",
-    });
-  }
-
   const url = new URL(request.url);
   const expectedToken = process.env.AMAZON_PROBE_TOKEN;
   const providedToken = request.headers.get("x-amazon-probe-token") ?? "";
@@ -34,6 +26,14 @@ export async function GET(request: Request) {
     !crypto.timingSafeEqual(expected, provided)
   ) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (isWebSupabaseOnly()) {
+    return NextResponse.json({
+      ok: true,
+      mode: "web-supabase-only",
+      skipped: "Live provider probing runs in GitHub Actions; web service serves Supabase reads only.",
+    });
   }
 
   await hydrateIntegrationCredentials();
