@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import { Mail } from "lucide-react";
@@ -8,6 +8,8 @@ type OfficialContactCtaProps = {
   description: string;
   email?: string;
   showContactLink?: boolean;
+  contactLabel?: string;
+  faqLabel?: string;
 };
 
 export default function OfficialContactCta({
@@ -15,6 +17,8 @@ export default function OfficialContactCta({
   description,
   email,
   showContactLink = true,
+  contactLabel = "Contact Us",
+  faqLabel = "Visit FAQ",
 }: OfficialContactCtaProps) {
   return (
     <Card className="zor-official-cta">
@@ -31,10 +35,10 @@ export default function OfficialContactCta({
       {showContactLink ? (
         <div className="zor-official-cta__actions">
           <Link href="/contact">
-            <Button>Contact Us</Button>
+            <Button>{contactLabel}</Button>
           </Link>
           <Link href="/faq">
-            <Button variant="outline">Visit FAQ</Button>
+            <Button variant="outline">{faqLabel}</Button>
           </Link>
         </div>
       ) : null}

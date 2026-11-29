@@ -464,3 +464,15 @@ button,
 .deal-marketplace .zor-store-logo--fallback {
   font-size: 9px;
 }
+
+[dir="rtl"] .zor-official-section__list {
+  padding-left: 0;
+  padding-right: 1.25rem;
+}
+
+[dir="rtl"] .zor-official-section__body p,
+[dir="rtl"] .zor-official-hero__subtitle,
+[dir="rtl"] .zor-official-cta__text {
+  text-align: right;
+}
+

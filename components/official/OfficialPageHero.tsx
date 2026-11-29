@@ -7,6 +7,7 @@ type OfficialPageHeroProps = {
   badge?: string;
   centered?: boolean;
   lastUpdated?: boolean;
+  lastUpdatedLabel?: string;
 };
 
 export default function OfficialPageHero({
@@ -15,6 +16,7 @@ export default function OfficialPageHero({
   badge,
   centered = false,
   lastUpdated = false,
+  lastUpdatedLabel = "Last updated:",
 }: OfficialPageHeroProps) {
   return (
     <header className={`zor-official-hero${centered ? " zor-official-hero--center" : ""}`}>
@@ -25,7 +27,7 @@ export default function OfficialPageHero({
         {lastUpdated ? (
           <p className="flex items-center gap-2 mt-4 text-sm text-[var(--zor-text-muted)]">
             <Calendar size={14} aria-hidden />
-            Last updated: {OFFICIAL_LAST_UPDATED}
+            {lastUpdatedLabel} {OFFICIAL_LAST_UPDATED}
           </p>
         ) : null}
       </div>

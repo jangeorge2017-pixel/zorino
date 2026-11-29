@@ -21,6 +21,10 @@ import {
   User,
 } from "lucide-react";
 import { getContactEmail } from "@/lib/site-url";
+import {
+  ARABIC_LEGAL_DOCUMENTS,
+  type ArabicLegalContent,
+} from "./official-pages-ar";
 
 export const OFFICIAL_LAST_UPDATED = "June 21, 2026";
 
@@ -435,3 +439,95 @@ export const IMPRINT_CONTENT: LegalPageContent = {
   contactEmail: getContactEmail("legal"),
   contactHeading: "Legal Inquiries",
 };
+
+export type LegalPageSlug = keyof typeof ARABIC_LEGAL_DOCUMENTS;
+
+export type LegalDocumentCopy = {
+  title: string;
+  subtitle: string;
+  badge: string;
+  tocLabel: string;
+  lastUpdatedLabel: string;
+  ctaDescription: string;
+  content: LegalPageContent;
+};
+
+const ENGLISH_UI_COPY = {
+  badge: "Legal",
+  tocLabel: "Table of contents",
+  lastUpdatedLabel: "Last updated:",
+  ctaDescription: "Our team is available to answer questions about this policy.",
+};
+
+const ENGLISH_LEGAL_DOCUMENTS: Record<
+  LegalPageSlug,
+  { title: string; subtitle: string; content: LegalPageContent }
+> = {
+  privacy: {
+    title: "Privacy Policy",
+    subtitle: "How we collect, use, and protect your personal information.",
+    content: PRIVACY_CONTENT,
+  },
+  terms: {
+    title: "Terms of Service",
+    subtitle: "Rules and guidelines for using the ZORINO platform.",
+    content: TERMS_CONTENT,
+  },
+  cookies: {
+    title: "Cookie Policy",
+    subtitle: "How ZORINO uses cookies and similar tracking technologies.",
+    content: COOKIES_CONTENT,
+  },
+  affiliate: {
+    title: "Affiliate Disclosure",
+    subtitle:
+      "Transparency about how ZORINO earns commissions from partner retailers.",
+    content: AFFILIATE_CONTENT,
+  },
+  imprint: {
+    title: "Imprint",
+    subtitle: "Publisher and operator information for ZORINO.",
+    content: IMPRINT_CONTENT,
+  },
+  dmca: {
+    title: "DMCA Policy",
+    subtitle: "Copyright infringement reporting and takedown procedures.",
+    content: DMCA_CONTENT,
+  },
+  accessibility: {
+    title: "Accessibility Statement",
+    subtitle:
+      "Our commitment to an inclusive, accessible deal discovery experience.",
+    content: ACCESSIBILITY_CONTENT,
+  },
+};
+
+function withIcons(
+  content: ArabicLegalContent,
+  englishContent: LegalPageContent
+): LegalPageContent {
+  return {
+    ...content,
+    sections: content.sections.map((section, index) => ({
+      ...section,
+      icon: englishContent.sections[index]?.icon ?? englishContent.sections[0].icon,
+    })),
+  };
+}
+
+export function getLegalDocumentCopy(
+  slug: LegalPageSlug,
+  locale: string
+): LegalDocumentCopy {
+  const english = ENGLISH_LEGAL_DOCUMENTS[slug];
+
+  if (locale === "ar") {
+    const arabic = ARABIC_LEGAL_DOCUMENTS[slug];
+    return {
+      ...arabic,
+      content: withIcons(arabic.content, english.content),
+    };
+  }
+
+  return { ...ENGLISH_UI_COPY, ...english };
+}

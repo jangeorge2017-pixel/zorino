@@ -1,18 +1,23 @@
 "use client";
 
-import Link from "next/link";
-import { useTranslations } from "next-intl";
+import { Link } from "@/i18n/navigation";
+import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import Input from "@/components/ui/Input";
 import OfficialPageHero from "@/components/official/OfficialPageHero";
 import { PageLayout } from "@/components/pages";
-import { CheckCircle, HeadphonesIcon, Mail, MapPin, MessageSquare, Phone, Send } from "lucide-react";
+import { CONTACT_COPY } from "@/lib/content/company-pages";
 import { getContactEmail } from "@/lib/site-url";
+import { CheckCircle, HeadphonesIcon, Mail, MapPin, MessageSquare, Phone, Send } from "lucide-react";
+
+const DEPARTMENT_ICONS = [MessageSquare, HeadphonesIcon, Send];
 
 export default function ContactPageClient() {
   const t = useTranslations("contact");
+  const locale = useLocale() === "ar" ? "ar" : "en";
+  const copy = CONTACT_COPY[locale];
   const [formData, setFormData] = useState({ name: "", email: "", subject: "", message: "" });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -30,40 +35,52 @@ export default function ContactPageClient() {
   };
 
   const contactInfo = [
-    { icon: Mail, label: "Email", value: getContactEmail("support"), link: `mailto:${getContactEmail("support")}` },
-    { icon: Phone, label: "Phone", value: "01201366598", link: "tel:+01201366598" },
-    { icon: MapPin, label: "Address", value: "78 El Montazah Street, Nozha, Cairo, Egypt", link: null },
+    {
+      icon: Mail,
+      label: copy.emailLabel,
+      value: getContactEmail("support"),
+      link: `mailto:${getContactEmail("support")}`,
+    },
+    { icon: Phone, label: copy.phoneLabel, value: "01201366598", link: "tel:+01201366598" },
+    { icon: MapPin, label: copy.addressLabel, value: copy.address, link: null },
   ];
 
-  const supportOptions = [
-    { icon: MessageSquare, title: "General Inquiries", description: "Platform features and services", email: getContactEmail("info") },
-    { icon: HeadphonesIcon, title: "Technical Support", description: "Account issues and bug reports", email: getContactEmail("support") },
-    { icon: Send, title: "Partnerships", description: "Affiliate and business collaborations", email: getContactEmail("partnerships") },
-  ];
+  const supportOptions = copy.departments.map((department, index) => ({
+    ...department,
+    icon: DEPARTMENT_ICONS[index],
+    email: getContactEmail(
+      index === 0 ? "info" : index === 1 ? "support" : "partnerships"
+    ),
+  }));
 
   return (
     <PageLayout>
       <div className="zor-official">
-        <OfficialPageHero title={t("title")} subtitle={t("subtitle")} badge="Support" centered />
+        <OfficialPageHero
+          title={t("title")}
+          subtitle={t("subtitle")}
+          badge={locale === "ar" ? "الدعم" : "Support"}
+          centered
+        />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-10">
           <Card className="zor-official-section">
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-6">{t("sendMessage")}</h2>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-6">{copy.form.submit}</h2>
             {isSubmitted ? (
               <div className="text-center py-12 zor-official-section">
                 <CheckCircle className="w-14 h-14 text-green-500 mx-auto mb-4" />
                 <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">{t("messageSent")}</h3>
-                <p className="text-[var(--zor-text-muted)]">We&apos;ll respond within 24 hours.</p>
+                <p className="text-[var(--zor-text-muted)]">{copy.form.responseTime}</p>
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <Input label="Name" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required />
-                  <Input label="Email" type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} required />
+                  <Input label={copy.form.name} value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} required />
+                  <Input label={copy.form.email} type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} required />
                 </div>
-                <Input label="Subject" value={formData.subject} onChange={(e) => setFormData({ ...formData, subject: e.target.value })} required />
+                <Input label={copy.form.subject} value={formData.subject} onChange={(e) => setFormData({ ...formData, subject: e.target.value })} required />
                 <div className="zor-field">
-                  <label className="zor-label" htmlFor="contact-message">Message</label>
+                  <label className="zor-label" htmlFor="contact-message">{copy.form.message}</label>
                   <textarea
                     id="contact-message"
                     rows={5}
@@ -74,7 +91,7 @@ export default function ContactPageClient() {
                   />
                 </div>
                 <Button type="submit" className="w-full" disabled={isSubmitting}>
-                  {isSubmitting ? "Sending..." : t("sendMessage")}
+                  {isSubmitting ? copy.form.sending : copy.form.submit}
                 </Button>
               </form>
             )}
@@ -102,7 +119,7 @@ export default function ContactPageClient() {
             ))}
 
             <Card className="zor-official-cta">
-              <h3 className="font-semibold text-slate-900 dark:text-white mb-4">Department Contacts</h3>
+              <h3 className="font-semibold text-slate-900 dark:text-white mb-4">{copy.departmentsTitle}</h3>
               <div className="space-y-4">
                 {supportOptions.map((opt) => (
                   <div key={opt.title} className="flex gap-3">
@@ -124,9 +141,9 @@ export default function ContactPageClient() {
         </div>
 
         <Card className="text-center zor-official-cta">
-          <h2 className="zor-official-cta__title">Check our FAQ first</h2>
-          <p className="zor-official-cta__text">Many common questions are answered in our help center.</p>
-          <Link href="/faq"><Button variant="outline">Visit FAQ</Button></Link>
+          <h2 className="zor-official-cta__title">{copy.faqTitle}</h2>
+          <p className="zor-official-cta__text">{copy.faqDescription}</p>
+          <Link href="/faq"><Button variant="outline">{copy.faqButton}</Button></Link>
         </Card>
       </div>
     </PageLayout>

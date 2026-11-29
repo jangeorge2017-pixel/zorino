@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { LegalDocumentClient } from "@/components/official";
-import { AFFILIATE_CONTENT } from "@/lib/content/official-pages";
 import { generateOfficialPageMetadata } from "@/lib/seo/official-page-metadata";
 import type { Locale } from "@/i18n/config";
 
@@ -13,12 +12,11 @@ export async function generateMetadata({
   return generateOfficialPageMetadata("affiliate", locale as Locale);
 }
 
-export default function AffiliateDisclosurePage() {
-  return (
-    <LegalDocumentClient
-      title="Affiliate Disclosure"
-      subtitle="Transparency about how ZORINO earns commissions from partner retailers."
-      content={AFFILIATE_CONTENT}
-    />
-  );
+export default async function AffiliateDisclosurePage({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  return <LegalDocumentClient slug="affiliate" locale={locale} />;
 }
