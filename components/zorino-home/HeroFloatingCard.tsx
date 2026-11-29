@@ -53,10 +53,17 @@ function preferOrbitImageSrc(src: string): string {
   }
 }
 
+function getOrbitCardTitle(label?: string): string | null {
+  if (!label) return null;
+  const title = label.replace(/^View\s+/i, "").replace(/\s+from\s+.+$/i, "").trim();
+  return title || null;
+}
+
 export default function HeroFloatingCard({ product }: HeroFloatingCardProps) {
   const delay = getHeroOrbitAnimationDelay(product.position);
   const className = `zh-orbit-card${product.href ? " zh-orbit-card--link" : ""}`;
   const style = { animationDelay: `${delay}s` };
+  const title = getOrbitCardTitle(product.label);
 
   const content = (
     <>
@@ -74,6 +81,11 @@ export default function HeroFloatingCard({ product }: HeroFloatingCardProps) {
           <span className="zh-orbit-card__discount">{product.discount}</span>
         ) : null}
       </div>
+      {title ? (
+        <span className="zh-orbit-card__title" aria-hidden="true">
+          <span className="zh-orbit-card__title-text">{title}</span>
+        </span>
+      ) : null}
       <div className="zh-orbit-card__prices">
         {product.price ? (
           <span className="zh-orbit-card__price">{product.price}</span>
