@@ -264,7 +264,7 @@ async function loadHomepageStats(): Promise<{
     countActiveSupabaseRows("stores").catch(() => null),
     countActiveSupabaseRows("coupons").catch(() => null),
     import("@/lib/integration/database-catalog")
-      .then(({ getRealCatalogProductCount }) => getRealCatalogProductCount())
+      .then(({ getRealCatalogProductCount }) => getRealCatalogProductCount(true))
       .catch(() => 0),
   ]);
 

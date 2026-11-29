@@ -802,13 +802,13 @@ export function resetRealCatalogProductCountForTests(): void {
   lastPersistedProductCount = -1;
 }
 
-export async function getRealCatalogProductCount(): Promise<number> {
+export async function getRealCatalogProductCount(forceExact = false): Promise<number> {
   // Fast path: a FRESH maintained `catalog_count` row is the authoritative
   // count without paying for the expensive exact-count over the 120K-row
   // table on the render hot path. Only when the row is absent or stale do we
   // fall through to the live count (seeded by the cron refresh off-path and
   // by any successful render).
-  const freshMaintained = await readFreshMaintainedCatalogCount();
+  const freshMaintained = forceExact ? 0 : await readFreshMaintainedCatalogCount();
   if (freshMaintained > 0) {
     lastKnownProductCount = freshMaintained;
     return freshMaintained;
