@@ -611,6 +611,11 @@ html[dir] .zh-orbit-card__title {
     gap: 4px !important;
   }
 
+  html[dir] .zh-nav .zh-nav__search-slot,
+  html[dir] .zh-nav .zh-nav__actions {
+    margin: 0 !important;
+  }
+
   html[dir] .zor-nav .zor-nav__actions {
     flex: 0 0 auto !important;
     margin-inline-start: auto !important;
