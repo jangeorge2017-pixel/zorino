@@ -88,7 +88,7 @@ export default function ZorinoHomeMobileMenu({
         <header className="zh-nav-mobile-menu__header">
           <div className="zh-nav-mobile-menu__identity">
             <div className="zh-nav-mobile-menu__avatar" aria-hidden>
-              <img src={avatarUrl} alt="" width={48} height={48} />
+              <img src={avatarUrl} alt="" width={56} height={56} />
             </div>
             <div className="zh-nav-mobile-menu__identity-copy">
               <p id={titleId} className="zh-nav-mobile-menu__hello">

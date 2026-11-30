@@ -916,13 +916,13 @@ html[dir] .zh-orbit-card__title {
 @media (max-width: 639px) and (orientation: portrait) {
   html[dir] .zor-nav {
     --zor-nav-control-h: 28px !important;
-    --zor-nav-gap: 3px !important;
+    --zor-nav-gap: 4px !important;
     padding-inline: 8px !important;
   }
 
   html[dir] .zor-nav__inner,
   html[dir] .zor-nav .zor-nav__actions {
-    gap: 3px !important;
+    gap: 4px !important;
   }
 
   html[dir] .zor-nav .zor-nav__menu-btn {
@@ -930,7 +930,6 @@ html[dir] .zh-orbit-card__title {
   }
 
   html[dir] .zor-nav .zor-nav__icon-btn,
-  html[dir] .zor-nav .zor-nav__profile,
   html[dir] .zor-nav .theme-toggle,
   html[dir] .zor-nav .zor-intl__trigger {
     width: 28px !important;
@@ -958,7 +957,6 @@ html[dir] .zh-orbit-card__title {
   }
 
   html[dir] .zor-nav .zor-nav__icon-btn,
-  html[dir] .zor-nav .zor-nav__profile,
   html[dir] .zor-nav .theme-toggle,
   html[dir] .zor-nav .zor-intl__trigger {
     width: 24px !important;
@@ -976,8 +974,8 @@ html[dir] .zh-page .zh-nav .zh-nav__avatar {
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px !important;
+  height: 36px !important;
   flex: 0 0 auto;
   border-radius: 50%;
   overflow: visible !important;
@@ -990,7 +988,7 @@ html[dir] .zh-page .zh-nav .zh-nav__avatar-ring {
   border: 2px solid rgba(129, 140, 248, 0.95) !important;
   border-radius: 50% !important;
   background: transparent !important;
-  box-shadow: 0 0 12px rgba(129, 140, 248, 0.9) !important;
+  box-shadow: 0 0 14px rgba(129, 140, 248, 0.95) !important;
   animation: none !important;
   pointer-events: none;
   z-index: 0;
@@ -1019,17 +1017,130 @@ html[dir] .zh-page .zh-nav .zh-nav__avatar .zh-nav__profile-fallback {
   background: rgba(99, 102, 241, 0.35) !important;
 }
 
+html[dir] .zh-page .zh-nav .zh-nav__profile {
+  min-height: 36px !important;
+}
+
 @media (max-width: 1279px) {
-  html[dir] .zor-nav .zor-nav__avatar {
-    width: var(--zor-nav-control-h, 28px);
-    height: var(--zor-nav-control-h, 28px);
+  html[dir] .zh-nav .zh-nav__logo,
+  html[dir] .zor-nav .zor-nav__logo {
+    width: 155px !important;
+    min-width: 155px !important;
+    max-width: 155px !important;
+    height: 44px !important;
+    display: flex !important;
+    align-items: center !important;
+    overflow: visible !important;
+    flex: 0 0 auto !important;
+  }
+
+  html[dir] .zh-nav .zh-logo-pill,
+  html[dir] .zor-nav .zh-logo-pill {
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__logo-lockup,
+  html[dir] .zor-nav .zor-nav__logo-lockup {
+    height: 44px !important;
+    min-height: 44px !important;
+    max-height: 44px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    object-fit: contain !important;
+    object-position: left center !important;
+    transform: scale(1.22) !important;
+    transform-origin: left center !important;
+    flex-shrink: 0 !important;
+  }
+
+  html[dir="rtl"] .zh-nav .zh-nav__logo-lockup,
+  html[dir="rtl"] .zor-nav .zor-nav__logo-lockup {
+    object-position: right center !important;
+    transform-origin: right center !important;
+  }
+
+  html[dir] .zor-nav .zor-nav__profile {
+    width: 36px !important;
+    min-width: 36px !important;
+    max-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    padding: 0 !important;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1279px) {
+  html[dir] .zh-nav .zh-nav__logo,
+  html[dir] .zor-nav .zor-nav__logo {
+    width: 180px !important;
+    min-width: 180px !important;
+    max-width: 180px !important;
   }
 }
 
 @media (max-width: 767px) and (orientation: portrait) {
+  html[dir] .zh-page .zh-nav .zh-nav__profile--menu {
+    width: 36px !important;
+    min-width: 36px !important;
+    max-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    padding: 0 !important;
+  }
+}
+
+@media (max-width: 639px) and (orientation: portrait) {
+  html[dir] .zh-nav,
+  html[dir] .zor-nav {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+  }
+
+  html[dir] .zh-nav__inner,
+  html[dir] .zor-nav__inner {
+    overflow: visible !important;
+  }
+}
+
+@media (max-width: 374px) and (orientation: portrait) {
+  html[dir] .zh-nav .zh-nav__logo,
+  html[dir] .zor-nav .zor-nav__logo {
+    width: 140px !important;
+    min-width: 140px !important;
+    max-width: 140px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__icon-btn,
+  html[dir] .zh-nav .theme-toggle,
+  html[dir] .zh-nav .zor-intl__trigger,
+  html[dir] .zor-nav .zor-nav__icon-btn,
+  html[dir] .zor-nav .theme-toggle,
+  html[dir] .zor-nav .zor-intl__trigger {
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    max-height: 26px !important;
+  }
+}
+
+@media (max-width: 349px) and (orientation: portrait) {
+  html[dir] .zh-nav .zh-nav__logo,
+  html[dir] .zor-nav .zor-nav__logo {
+    width: 145px !important;
+    min-width: 145px !important;
+    max-width: 145px !important;
+  }
+
+  html[dir] .zor-nav .zor-nav__avatar,
   html[dir] .zh-page .zh-nav .zh-nav__avatar {
-    width: var(--zh-nav-control-h, 28px);
-    height: var(--zh-nav-control-h, 28px);
+    width: 30px !important;
+    height: 30px !important;
   }
 }
 

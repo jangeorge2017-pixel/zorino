@@ -106,7 +106,7 @@ export default function SiteNav() {
           >
             <span className="zor-nav__avatar">
               <span className="zor-nav__avatar-ring" aria-hidden />
-              <img src={avatarUrl} alt="" width={32} height={32} />
+              <img src={avatarUrl} alt="" width={36} height={36} />
             </span>
             <div>
               <strong>
@@ -131,7 +131,7 @@ export default function SiteNav() {
             <div className="zor-nav__mobile-menu-header">
               <div className="zor-nav__mobile-menu-identity">
                 <span className="zor-nav__mobile-menu-avatar">
-                      <img src={avatarUrl} alt="" width={48} height={48} />
+                  <img src={avatarUrl} alt="" width={56} height={56} />
                 </span>
                 <span className="zor-nav__mobile-menu-copy">
                   <strong className="zor-nav__mobile-menu-hello">

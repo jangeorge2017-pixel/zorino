@@ -1249,12 +1249,12 @@ html[dir="rtl"] .zh-nav-mobile-menu {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 48px;
-  height: 48px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   border: 2px solid rgba(129, 140, 248, 0.95);
   background: rgba(99, 102, 241, 0.22);
-  box-shadow: 0 0 12px rgba(129, 140, 248, 0.9);
+  box-shadow: 0 0 14px rgba(129, 140, 248, 0.95);
   overflow: hidden;
 }
 
@@ -1276,7 +1276,7 @@ html[dir="rtl"] .zh-nav-mobile-menu {
 
 .zh-nav-mobile-menu__hello {
   margin: 0;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 800;
   color: #ffffff;
   letter-spacing: -0.02em;

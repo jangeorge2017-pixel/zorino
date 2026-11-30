@@ -109,8 +109,8 @@ export default function ZorinoHomeNav() {
                 <img
                   src={user?.avatar || "https://i.pravatar.cc/80"}
                   alt=""
-                  width={32}
-                  height={32}
+                  width={36}
+                  height={36}
                 />
               </span>
             </button>
@@ -125,8 +125,8 @@ export default function ZorinoHomeNav() {
                 <img
                   src={user?.avatar || "https://i.pravatar.cc/80"}
                   alt=""
-                  width={32}
-                  height={32}
+                  width={36}
+                  height={36}
                 />
               </span>
               <div className="zh-nav__profile-copy">
