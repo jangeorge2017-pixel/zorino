@@ -897,3 +897,35 @@ html[dir] .zh-orbit-card__title {
   }
 }
 
+@media (max-width: 639px) and (orientation: portrait) {
+  html[dir] .zor-nav {
+    --zor-nav-control-h: 28px !important;
+    --zor-nav-gap: 3px !important;
+    padding-inline: 8px !important;
+  }
+
+  html[dir] .zor-nav__inner,
+  html[dir] .zor-nav .zor-nav__actions {
+    gap: 3px !important;
+  }
+
+  html[dir] .zor-nav .zor-nav__logo-lockup {
+    max-width: min(96px, calc(100vw - 248px)) !important;
+  }
+
+  html[dir] .zor-nav .zor-nav__icon-btn,
+  html[dir] .zor-nav .zor-nav__profile,
+  html[dir] .zor-nav .theme-toggle,
+  html[dir] .zor-nav .zor-intl__trigger {
+    width: 28px !important;
+    min-width: 28px !important;
+    max-width: 28px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    max-height: 28px !important;
+    padding: 2px !important;
+    gap: 2px !important;
+    flex: 0 0 auto !important;
+  }
+}
+

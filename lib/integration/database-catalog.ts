@@ -23,7 +23,7 @@ import {
 import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { getSearchCacheVersion } from "@/lib/search/cache-version";
 import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
-import { storeRoundRobinKey, toProductCard } from "@/lib/search/types";
+import { cleanStoreName, storeRoundRobinKey, toProductCard } from "@/lib/search/types";
 import { setBoundedCacheEntry } from "@/lib/utils/bounded-map-cache";
 import { LIVE_PROVIDER_IDS } from "@/lib/providers/registry";
 import {
@@ -117,8 +117,8 @@ function passesStrictTitle(name: string, intent: StrictIntent | null): boolean {
 }
 
 const STRICT_TIER1_MIN_RESULTS = 12;
-const STRICT_SEARCH_ROW_COLUMNS =
-  "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency";
+const SEARCH_STORE_ROW_COLUMNS =
+  "id, product_id, product_name, image_url, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency";
 
 const BRAND_FAMILIES: ReadonlyArray<{
   family: string;
@@ -1172,7 +1172,7 @@ export function resetCatalogViabilityForTests(): void {
 }
 
 function rowToSearchResultItem(row: LowestPriceRow): SearchResultItem {
-  const providerId = resolveMarketplaceId(row.provider ?? row.store_name);
+  const providerId = resolveMarketplaceId(row.provider ?? cleanStoreName(row.store_name) ?? row.store_name);
   const affiliateUrl = resolveProductDestination(row.affiliate_url, row.external_url) ?? "";
   const originalPrice = Number(row.original_price ?? row.lowest_price);
   const price = Number(row.lowest_price);
@@ -1195,7 +1195,7 @@ function rowToSearchResultItem(row: LowestPriceRow): SearchResultItem {
     price,
     originalPrice,
     discount,
-    store: row.store_name,
+    store: cleanStoreName(row.store_name) ?? row.store_name,
     storeSlug: providerId,
     rating: 0,
     reviewCount: 0,
@@ -1352,26 +1352,98 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
-const SEARCH_CANDIDATE_POOL_LIMIT = 150;
+const PER_STORE_SEARCH_LIMIT = 8;
+const SEARCH_STORE_DISCOVERY_LIMIT = 300;
+
+async function discoverSearchStoreNames(
+  supabase: SupabaseDb,
+  combinedOrFilter: string,
+): Promise<string[]> {
+  let names: string[] = [];
+  try {
+    names = await getRealMerchantNames(supabase);
+  } catch {
+    names = [];
+  }
+  if (names.length > 0) return names;
+
+  const { data, error } = await db(supabase)
+    .from("lowest_prices_today")
+    .select("store_name")
+    .or(combinedOrFilter)
+    .in("country_code", [...CATALOG_COUNTRIES])
+    .in("currency", currencyCodes)
+    .limit(SEARCH_STORE_DISCOVERY_LIMIT);
+  if (error || !data?.length) return [];
+
+  return Array.from(
+    new Set(
+      data
+        .map((row: { store_name?: unknown }) => String(row.store_name ?? "").trim())
+        .filter((name: string) => name.length > 0),
+    ),
+  );
+}
+
+async function fetchStoreSearchRows(
+  supabase: SupabaseDb,
+  combinedOrFilter: string,
+  storeName: string,
+): Promise<LowestPriceRow[]> {
+  try {
+    const { data, error } = await db(supabase)
+      .from("lowest_prices_today")
+      .select(SEARCH_STORE_ROW_COLUMNS)
+      .eq("store_name", storeName)
+      .or(combinedOrFilter)
+      .in("country_code", [...CATALOG_COUNTRIES])
+      .in("currency", currencyCodes)
+      .not("image_url", "is", null)
+      .neq("image_url", "")
+      .order("discount_percent", { ascending: false })
+      .order("product_name", { ascending: true })
+      .order("id", { ascending: true })
+      .limit(PER_STORE_SEARCH_LIMIT);
+    if (error || !data?.length) return [];
+    return data as unknown as LowestPriceRow[];
+  } catch {
+    return [];
+  }
+}
+
+function interleaveStoreRows(
+  perStoreRows: readonly (readonly LowestPriceRow[])[],
+): LowestPriceRow[] {
+  const queues = perStoreRows
+    .filter((rows) => rows.length > 0)
+    .map((rows) => [...rows]);
+  const rows: LowestPriceRow[] = [];
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const queue of queues) {
+      const row = queue.shift();
+      if (!row) continue;
+      rows.push(row);
+      progressed = true;
+    }
+  }
+  return rows;
+}
 
 async function loadSearchCandidatePool(
   supabase: SupabaseDb,
   combinedOrFilter: string,
 ): Promise<LowestPriceRow[]> {
-  const { data, error } = await db(supabase)
-    .from("lowest_prices_today")
-    .select(STRICT_SEARCH_ROW_COLUMNS)
-    .or(combinedOrFilter)
-    .in("country_code", [...CATALOG_COUNTRIES])
-    .in("currency", currencyCodes)
-    .not("image_url", "is", null)
-    .neq("image_url", "")
-    .order("discount_percent", { ascending: false })
-    .order("product_name", { ascending: true })
-    .order("id", { ascending: true })
-    .limit(SEARCH_CANDIDATE_POOL_LIMIT);
-  if (error || !data?.length) return [];
-  return data as LowestPriceRow[];
+  const storeNames = await discoverSearchStoreNames(supabase, combinedOrFilter);
+  if (storeNames.length === 0) return [];
+
+  const perStoreRows = await Promise.all(
+    storeNames.map((storeName) =>
+      fetchStoreSearchRows(supabase, combinedOrFilter, storeName),
+    ),
+  );
+  return interleaveStoreRows(perStoreRows);
 }
 
 async function loadSearchResultsFromDatabase(

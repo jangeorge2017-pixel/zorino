@@ -50,9 +50,9 @@
   gap: 6px;
   width: fit-content;
   margin: 0 0 16px;
-  padding: 6px 13px;
+  padding: 6px 14px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.01em;
   color: #ddd6fe;
@@ -554,6 +554,12 @@
 }
 
 /* ─── Hero responsive ─── */
+@media (min-width: 640px) {
+  .zh-hero__badge {
+    font-size: 14px;
+  }
+}
+
 @media (max-width: 1279px) {
   .zh-hero {
     min-height: 0;

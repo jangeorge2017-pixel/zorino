@@ -7,6 +7,7 @@ import ProductCardMedia from "@/components/ProductCardMedia";
 import ProductCardActions from "@/components/ProductCardActions";
 import WishlistButton from "@/components/WishlistButton";
 import { buildAffiliateRedirectPath } from "@/lib/affiliate/generate";
+import { cleanStoreName } from "@/lib/search/types";
 import { resolveProductDestination } from "@/lib/affiliate/product-url";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
 import type { Locale } from "@/i18n/config";
@@ -55,7 +56,8 @@ function marketplaceBadgeLabel(storeSlug?: string, store?: string): string | nul
   if (slug === "nike") return "Nike";
   if (slug === "apple") return "Apple";
   if (slug === "foot-locker" || slug === "footlocker") return "Foot Locker";
-  if (store?.trim()) return store.trim();
+  const cleanStore = cleanStoreName(store);
+  if (cleanStore) return cleanStore;
   if (!slug) return null;
   if (slug.startsWith("admitad_") || slug.startsWith("admitad-")) {
     return slug
@@ -142,7 +144,7 @@ export default function ListingProductCard({
             product.category || product.store ? "" : " is-empty"
           }`}
         >
-          {[product.category, product.store].filter(Boolean).join(" • ") || "\u00a0"}
+          {[product.category, cleanStoreName(product.store)].filter(Boolean).join(" • ") || "\u00a0"}
         </p>
 
         <div

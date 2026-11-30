@@ -33,15 +33,15 @@
     margin-inline-end: 0 !important;
     transform: translateX(calc((168px - 100%) / 2)) !important;
     translate: none !important;
-    /* ~10% smaller than EN mobile badge (11.5px / 6×13 pad / 6 gap) */
-    font-size: 10.35px !important;
-    padding: 5.4px 11.7px !important;
+    /* ~10% smaller than EN mobile badge (13px / 6×14 pad / 6 gap) */
+    font-size: 11.7px !important;
+    padding: 5.4px 12.6px !important;
     gap: 5.4px !important;
   }
 
   html[dir="rtl"] .zh-page .zh-hero__badge svg {
-    width: 12.6px;
-    height: 12.6px;
+    width: 11.7px;
+    height: 11.7px;
   }
 
   html[dir="rtl"] .zh-page .zh-hero__title,

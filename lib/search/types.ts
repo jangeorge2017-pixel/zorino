@@ -74,6 +74,14 @@ export function isUsableProductUrl(value?: string | null): boolean {
   return Boolean(normalizeHttpsProductUrl(value));
 }
 
+export function cleanStoreName(value?: string | null): string | undefined {
+  const cleaned = value
+    ?.trim()
+    .replace(/^[-–—\s]+/, "")
+    .trim();
+  return cleaned && cleaned !== "-" ? cleaned : undefined;
+}
+
 export function toProductCard(input: ProductCardSource): ProductCard | null {
   const imageUrl = normalizeProductImageUrl(
     input.image_url ?? input.imageSrc ?? input.imageUrl,
@@ -92,19 +100,19 @@ export function toProductCard(input: ProductCardSource): ProductCard | null {
   if (typeof price !== "number" || !Number.isFinite(price) || price < 0) return null;
 
   const provider =
-    input.provider?.trim() ||
-    input.providerId?.trim() ||
-    input.storeSlug?.trim() ||
-    input.store_slug?.trim() ||
-    input.store_name?.trim() ||
-    input.storeName?.trim() ||
-    input.store?.trim();
+    cleanStoreName(input.provider) ||
+    cleanStoreName(input.providerId) ||
+    cleanStoreName(input.storeSlug) ||
+    cleanStoreName(input.store_slug) ||
+    cleanStoreName(input.store_name) ||
+    cleanStoreName(input.storeName) ||
+    cleanStoreName(input.store);
   if (!provider) return null;
 
   const storeName =
-    input.store_name?.trim() ||
-    input.storeName?.trim() ||
-    input.store?.trim() ||
+    cleanStoreName(input.store_name) ||
+    cleanStoreName(input.storeName) ||
+    cleanStoreName(input.store) ||
     getProviderDisplayName(provider);
   const id = input.id?.trim() || input.externalId?.trim() || productUrl;
 
