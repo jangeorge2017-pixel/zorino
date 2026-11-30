@@ -1,14 +1,12 @@
 "use client";
 
 import { useState, type MouseEvent } from "react";
-import Image from "next/image";
 import { Link } from "@/i18n/navigation";
 import {
   Bell,
   Heart,
   Menu,
   Search,
-  User,
   X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -33,6 +31,8 @@ export default function SiteNav() {
   const tHero = useTranslations("hero");
   const { user } = useAuth();
   const accountHref = user ? "/profile" : "/auth/login";
+  const displayName = user ? user.name.split(" ")[0] || user.name : "User";
+  const avatarUrl = user?.avatar || "https://i.pravatar.cc/80";
   const [menuOpen, setMenuOpen] = useState(false);
 
   const handleAccountClick = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -104,19 +104,10 @@ export default function SiteNav() {
             aria-label={user ? t("profile") : t("signIn")}
             onClick={handleAccountClick}
           >
-            <span className="zor-nav__avatar-ring" aria-hidden />
-            {user?.avatar ? (
-              <Image
-                src={user.avatar}
-                alt=""
-                width={32}
-                height={32}
-              />
-            ) : (
-              <span className="zor-nav__profile-fallback" aria-hidden>
-                <User size={18} />
-              </span>
-            )}
+            <span className="zor-nav__avatar">
+              <span className="zor-nav__avatar-ring" aria-hidden />
+              <img src={avatarUrl} alt="" width={32} height={32} />
+            </span>
             <div>
               <strong>
                 {t("hiUser", {
@@ -137,6 +128,27 @@ export default function SiteNav() {
             onClick={() => setMenuOpen(false)}
           />
           <nav className="zor-nav__mobile-menu" aria-label={t("primaryNav")}>
+            <div className="zor-nav__mobile-menu-header">
+              <div className="zor-nav__mobile-menu-identity">
+                <span className="zor-nav__mobile-menu-avatar">
+                      <img src={avatarUrl} alt="" width={48} height={48} />
+                </span>
+                <span className="zor-nav__mobile-menu-copy">
+                  <strong className="zor-nav__mobile-menu-hello">
+                    {t("hiUser", { name: displayName })}
+                  </strong>
+                  <span className="zor-nav__mobile-menu-plan">{t("premium")}</span>
+                </span>
+              </div>
+              <button
+                type="button"
+                className="zor-nav__mobile-menu-close"
+                onClick={() => setMenuOpen(false)}
+                aria-label={t("close")}
+              >
+                <X size={18} aria-hidden />
+              </button>
+            </div>
             <ul>
               <li>
                 <Link href={accountHref} onClick={() => setMenuOpen(false)}>

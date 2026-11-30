@@ -104,13 +104,15 @@ export default function ZorinoHomeNav() {
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((value) => !value)}
             >
-              <span className="zh-nav__avatar-ring" aria-hidden />
-              <img
-                src={user?.avatar || "https://i.pravatar.cc/40"}
-                alt=""
-                width={32}
-                height={32}
-              />
+              <span className="zh-nav__avatar">
+                <span className="zh-nav__avatar-ring" aria-hidden />
+                <img
+                  src={user?.avatar || "https://i.pravatar.cc/80"}
+                  alt=""
+                  width={32}
+                  height={32}
+                />
+              </span>
             </button>
           ) : (
             <Link
@@ -118,12 +120,15 @@ export default function ZorinoHomeNav() {
               className="zh-nav__profile"
               aria-label={user ? t("profile") : t("signIn")}
             >
-              <img
-                src={user?.avatar || "https://i.pravatar.cc/80"}
-                alt=""
-                width={32}
-                height={32}
-              />
+              <span className="zh-nav__avatar">
+                <span className="zh-nav__avatar-ring" aria-hidden />
+                <img
+                  src={user?.avatar || "https://i.pravatar.cc/80"}
+                  alt=""
+                  width={32}
+                  height={32}
+                />
+              </span>
               <div className="zh-nav__profile-copy">
                 <strong>
                   {t("hiUser", { name: displayName })}

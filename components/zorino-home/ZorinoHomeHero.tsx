@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import type { HeroStatItem } from "@/lib/types/entities";
 import { Package, Sparkles, Store, Tag, TrendingUp } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useAuth } from "@/lib/auth/auth-context";
 import "./hero.css";
 import "./hero-layout.css";
 
@@ -26,9 +25,6 @@ export default function ZorinoHomeHero({
   artworkSlot,
 }: ZorinoHomeHeroProps) {
   const t = useTranslations("hero");
-  const tCommon = useTranslations("common");
-  const { user } = useAuth();
-  const displayName = user ? user.name.split(" ")[0] || user.name : "User";
 
   const statLabel = (key: HeroStatItem["key"], fallback: string) => {
     switch (key) {
@@ -52,9 +48,9 @@ export default function ZorinoHomeHero({
     <section className="zh-hero" aria-label="Hero">
       <div className="zh-hero__col zh-hero__col--left">
         <div className="zh-hero__copy">
-          <div className="zh-hero__welcome">
-            <Sparkles size={14} aria-hidden />
-            {tCommon("hiUser", { name: displayName })}
+          <div className="zh-hero__badge">
+            <Sparkles size={13} aria-hidden />
+            {t("badge")}
           </div>
 
           <h1 className="zh-hero__title">
