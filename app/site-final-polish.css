@@ -731,27 +731,41 @@ html[dir] .zh-orbit-card__title {
   html[dir] .zh-nav .zh-nav__logo-lockup,
   html[dir] .zor-nav .zor-nav__logo-lockup {
     height: 40px !important;
+    min-height: 40px !important;
     max-height: 40px !important;
-    width: 100% !important;
-    max-width: 100% !important;
+    width: auto !important;
+    min-width: 145px !important;
+    max-width: 175px !important;
     aspect-ratio: auto !important;
-    object-fit: cover !important;
-    object-position: center center !important;
+    object-fit: contain !important;
+    object-position: left center !important;
     flex-shrink: 0 !important;
   }
 }
 
 @media (max-width: 349px) and (orientation: portrait) {
-  html[dir] .zh-nav .zh-nav__logo,
-  html[dir] .zor-nav .zor-nav__logo {
-    width: calc(100% - 196px) !important;
-    min-width: 120px !important;
+  html[dir] .zh-nav .zh-nav__inner,
+  html[dir] .zor-nav .zor-nav__inner,
+  html[dir] .zh-nav .zh-nav__actions,
+  html[dir] .zor-nav .zor-nav__actions {
+    gap: 2px !important;
   }
 
-  html[dir] .zh-nav .zh-nav__logo-lockup,
-  html[dir] .zor-nav .zor-nav__logo-lockup {
-    height: 36px !important;
-    max-height: 36px !important;
+  html[dir] .zh-nav .zh-nav__icon-btn,
+  html[dir] .zh-nav .zh-nav__profile--menu,
+  html[dir] .zh-nav .theme-toggle,
+  html[dir] .zh-nav .zor-intl__trigger,
+  html[dir] .zor-nav .zor-nav__icon-btn,
+  html[dir] .zor-nav .theme-toggle,
+  html[dir] .zor-nav .zor-intl__trigger,
+  html[dir] .zor-nav .zor-nav__profile {
+    width: 24px !important;
+    min-width: 24px !important;
+    max-width: 24px !important;
+    height: 24px !important;
+    min-height: 24px !important;
+    max-height: 24px !important;
+    padding: 2px !important;
   }
 }
 
@@ -909,8 +923,8 @@ html[dir] .zh-orbit-card__title {
     gap: 3px !important;
   }
 
-  html[dir] .zor-nav .zor-nav__logo-lockup {
-    max-width: min(96px, calc(100vw - 248px)) !important;
+  html[dir] .zor-nav .zor-nav__menu-btn {
+    display: none !important;
   }
 
   html[dir] .zor-nav .zor-nav__icon-btn,
@@ -927,5 +941,87 @@ html[dir] .zh-orbit-card__title {
     gap: 2px !important;
     flex: 0 0 auto !important;
   }
+}
+
+@media (max-width: 349px) and (orientation: portrait) {
+  html[dir] .zor-nav {
+    --zor-nav-control-h: 24px !important;
+    --zor-nav-gap: 2px !important;
+    padding-inline: 6px !important;
+  }
+
+  html[dir] .zor-nav__inner,
+  html[dir] .zor-nav .zor-nav__actions {
+    gap: 2px !important;
+  }
+
+  html[dir] .zor-nav .zor-nav__icon-btn,
+  html[dir] .zor-nav .zor-nav__profile,
+  html[dir] .zor-nav .theme-toggle,
+  html[dir] .zor-nav .zor-intl__trigger {
+    width: 24px !important;
+    min-width: 24px !important;
+    max-width: 24px !important;
+    height: 24px !important;
+    min-height: 24px !important;
+    max-height: 24px !important;
+    padding: 2px !important;
+  }
+}
+
+html[dir] .zor-nav .zor-nav__avatar-ring,
+html[dir] .zh-page .zh-nav .zh-nav__avatar-ring {
+  border: 2px solid rgba(129, 140, 248, 0.9) !important;
+  background: rgba(99, 102, 241, 0.2) !important;
+  box-shadow:
+    0 0 12px rgba(129, 140, 248, 0.85),
+    inset 0 0 8px rgba(165, 180, 252, 0.5) !important;
+}
+
+html[dir] .zor-nav .zor-nav__profile img,
+html[dir] .zor-nav .zor-nav__profile-fallback,
+html[dir] .zh-page .zh-nav .zh-nav__profile img,
+html[dir] .zh-page .zh-nav .zh-nav__profile-fallback {
+  border-color: #c7d2fe !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 10px rgba(129, 140, 248, 0.75) !important;
+}
+
+html[dir] .zor-nav .zor-nav__profile-fallback,
+html[dir] .zh-page .zh-nav .zh-nav__profile-fallback {
+  background: rgba(99, 102, 241, 0.35) !important;
+}
+
+html[dir] .zh-page .zh-nav .zh-nav__profile {
+  overflow: visible !important;
+}
+
+.zh-page .zh-hero__welcome {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: min(100%, 320px);
+  margin: 0 auto 14px;
+  padding: 7px 16px;
+  border: 1px solid rgba(165, 180, 252, 0.9);
+  border-radius: 9999px;
+  background: rgba(30, 27, 75, 0.92);
+  color: #eef2ff;
+  font-size: clamp(14px, 3.6vw, 16px);
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+  box-shadow:
+    0 0 16px rgba(99, 102, 241, 0.55),
+    inset 0 0 10px rgba(99, 102, 241, 0.3);
+  backdrop-filter: blur(8px);
+}
+
+.zh-page .zh-hero__welcome svg {
+  color: #c7d2fe;
+  flex-shrink: 0;
 }
 

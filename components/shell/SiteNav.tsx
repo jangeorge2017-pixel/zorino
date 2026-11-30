@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import Image from "next/image";
 import { Link } from "@/i18n/navigation";
 import {
@@ -25,7 +25,8 @@ import "./site-nav.css";
  * Desktop/tablet keep existing design-system flex rhythm.
  *
  * Below 1280px the inline nav links are hidden by design-system.css — the
- * hamburger menu here is the only navigation alternative, so it must stay.
+ * hamburger menu stays for tablet, while portrait phones use the avatar to
+ * open the same menu.
  */
 export default function SiteNav() {
   const t = useTranslations("common");
@@ -33,6 +34,15 @@ export default function SiteNav() {
   const { user } = useAuth();
   const accountHref = user ? "/profile" : "/auth/login";
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const handleAccountClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      window.matchMedia("(max-width: 639px) and (orientation: portrait)").matches
+    ) {
+      event.preventDefault();
+      setMenuOpen(true);
+    }
+  };
 
   return (
     <header className="zor-nav" data-sticky-chrome="primary">
@@ -92,6 +102,7 @@ export default function SiteNav() {
             href={accountHref}
             className="zor-nav__profile"
             aria-label={user ? t("profile") : t("signIn")}
+            onClick={handleAccountClick}
           >
             <span className="zor-nav__avatar-ring" aria-hidden />
             {user?.avatar ? (
@@ -127,6 +138,11 @@ export default function SiteNav() {
           />
           <nav className="zor-nav__mobile-menu" aria-label={t("primaryNav")}>
             <ul>
+              <li>
+                <Link href={accountHref} onClick={() => setMenuOpen(false)}>
+                  {user ? t("profile") : t("signIn")}
+                </Link>
+              </li>
               {SITE_NAV_MENUS.map((section) => (
                 <li key={section.id}>
                   <Link href={section.href} onClick={() => setMenuOpen(false)}>
