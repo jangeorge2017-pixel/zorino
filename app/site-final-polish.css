@@ -1144,3 +1144,182 @@ html[dir] .zh-page .zh-nav .zh-nav__profile {
   }
 }
 
+@media (max-width: 639px) {
+  html[dir] .zh-page .zh-nav,
+  html[dir] .zh-nav,
+  html[dir] .zor-nav {
+    padding-inline: 10px !important;
+  }
+
+  html[dir] .zh-nav__inner,
+  html[dir] .zor-nav__inner {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 0 !important;
+    column-gap: 0 !important;
+  }
+
+  html[dir] .zh-page .zh-nav .zh-nav__logo,
+  html[dir] .zh-nav .zh-nav__logo,
+  html[dir] .zor-nav .zor-nav__logo {
+    margin-inline-start: 0 !important;
+    margin-inline-end: 0 !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    flex: 0 0 auto !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__cluster,
+  html[dir] .zh-nav .zh-nav__utils,
+  html[dir] .zh-nav .zh-nav__actions,
+  html[dir] .zor-nav .zor-nav__actions {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    column-gap: 6px !important;
+    flex: 0 0 auto !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__cluster,
+  html[dir] .zor-nav .zor-nav__actions {
+    padding-inline-end: 4px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__utils,
+  html[dir] .zh-nav .zh-nav__actions {
+    padding-inline-end: 0 !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__search-slot {
+    width: 28px !important;
+    min-width: 28px !important;
+    max-width: 28px !important;
+    margin: 0 !important;
+  }
+}
+
+@media (min-width: 640px) and (orientation: portrait) {
+  html[dir] .zh-page .zh-nav,
+  html[dir] .zh-nav,
+  html[dir] .zor-nav {
+    padding-inline: 24px !important;
+  }
+}
+
+@media (max-width: 389px) {
+  html[dir] .zh-nav .zh-nav__logo,
+  html[dir] .zor-nav .zor-nav__logo {
+    width: 140px !important;
+    min-width: 140px !important;
+    max-width: 140px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__icon-btn,
+  html[dir] .zh-nav .zh-nav__desktop-theme,
+  html[dir] .zh-nav .zh-nav__desktop-intl,
+  html[dir] .zh-nav .theme-toggle,
+  html[dir] .zh-nav .zor-intl__trigger,
+  html[dir] .zor-nav .zor-nav__icon-btn,
+  html[dir] .zor-nav .theme-toggle,
+  html[dir] .zor-nav .zor-intl__trigger {
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    max-height: 26px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__search-slot {
+    width: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
+  }
+}
+
+@media (max-width: 359px) {
+  html[dir] .zh-nav .zh-nav__logo,
+  html[dir] .zor-nav .zor-nav__logo {
+    width: 130px !important;
+    min-width: 130px !important;
+    max-width: 130px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__icon-btn,
+  html[dir] .zh-nav .zh-nav__desktop-theme,
+  html[dir] .zh-nav .zh-nav__desktop-intl,
+  html[dir] .zh-nav .theme-toggle,
+  html[dir] .zh-nav .zor-intl__trigger,
+  html[dir] .zor-nav .zor-nav__icon-btn,
+  html[dir] .zor-nav .theme-toggle,
+  html[dir] .zor-nav .zor-intl__trigger {
+    width: 24px !important;
+    min-width: 24px !important;
+    max-width: 24px !important;
+    height: 24px !important;
+    min-height: 24px !important;
+    max-height: 24px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__search-slot {
+    width: 24px !important;
+    min-width: 24px !important;
+    max-width: 24px !important;
+  }
+}
+
+@media (max-width: 349px) {
+  html[dir] .zh-page .zh-nav,
+  html[dir] .zh-nav,
+  html[dir] .zor-nav {
+    padding-inline: 6px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__cluster,
+  html[dir] .zh-nav .zh-nav__utils,
+  html[dir] .zh-nav .zh-nav__actions,
+  html[dir] .zor-nav .zor-nav__actions {
+    gap: 4px !important;
+    column-gap: 4px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__icon-btn,
+  html[dir] .zh-nav .zh-nav__desktop-theme,
+  html[dir] .zh-nav .zh-nav__desktop-intl,
+  html[dir] .zh-nav .theme-toggle,
+  html[dir] .zh-nav .zor-intl__trigger,
+  html[dir] .zor-nav .zor-nav__icon-btn,
+  html[dir] .zor-nav .theme-toggle,
+  html[dir] .zor-nav .zor-intl__trigger {
+    width: 22px !important;
+    min-width: 22px !important;
+    max-width: 22px !important;
+    height: 22px !important;
+    min-height: 22px !important;
+    max-height: 22px !important;
+  }
+
+  html[dir] .zh-nav .zh-nav__search-slot {
+    width: 22px !important;
+    min-width: 22px !important;
+    max-width: 22px !important;
+  }
+
+  html[dir] .zh-page .zh-nav .zh-nav__profile--menu,
+  html[dir] .zor-nav .zor-nav__profile,
+  html[dir] .zor-nav .zor-nav__avatar,
+  html[dir] .zh-page .zh-nav .zh-nav__avatar {
+    width: 30px !important;
+    min-width: 30px !important;
+    max-width: 30px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    max-height: 30px !important;
+  }
+}
+
