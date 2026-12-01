@@ -775,3 +775,42 @@ html[dir] .zor-nav .zor-nav__logo-lockup,
     max-width: min(150px, calc((100vw - 266px) / 1.15)) !important;
   }
 }
+
+@media (min-width: 768px), (min-width: 640px) and (orientation: landscape) {
+  :is(html[dir].light, html[dir]:not(.dark):not([data-theme="dark"]), html[dir][data-theme="light"]) .zh-page .zh-nav__link,
+  :is(html[dir].light, html[dir]:not(.dark):not([data-theme="dark"]), html[dir][data-theme="light"]) .zh-page .zh-nav__link-text,
+  :is(html[dir].light, html[dir]:not(.dark):not([data-theme="dark"]), html[dir][data-theme="light"]) .zor-nav__link {
+    font-weight: 700 !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__icon-btn:not(:hover),
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav .theme-toggle:not(:hover),
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav .zor-intl__trigger:not(:hover) {
+    color: #0f172a !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__icon-btn svg,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav .theme-toggle svg,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav .zor-intl__trigger > svg:first-child {
+    stroke: currentColor !important;
+    stroke-width: 2.5 !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__label {
+    font-weight: 700 !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill.is-active,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill.is-active,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill.is-active .zh-quick-nav__label,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill.is-active .zh-quick-nav__label {
+    font-weight: 800 !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-categories__label {
+    color: #0f172a !important;
+    font-weight: 800 !important;
+  }
+}
