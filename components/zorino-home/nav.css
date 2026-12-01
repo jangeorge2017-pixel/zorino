@@ -626,6 +626,34 @@
 }
 
 /* ─── Responsive ─── */
+@media (min-width: 700px) {
+  .zh-nav__links {
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+
+  .zh-nav__link {
+    flex: 0 0 auto;
+    gap: 0;
+    padding: 6px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1024px) {
+  .zh-nav__links {
+    gap: 20px;
+  }
+
+  .zh-nav__link {
+    font-size: 14px;
+  }
+}
+
 @media (min-width: 1280px) {
   .zh-nav .zor-intl__trigger-label {
     display: inline;

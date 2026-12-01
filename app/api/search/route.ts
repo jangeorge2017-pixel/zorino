@@ -14,6 +14,10 @@ import {
 } from "@/lib/search/types";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
 import { translateSearchQuery } from "@/lib/search/query-translation";
+import {
+  filterProductsForCategory,
+  getCategorySearchKeyword,
+} from "@/lib/data/category-keywords";
 
 export const maxDuration = 60;
 
@@ -31,7 +35,9 @@ function searchJson(body: unknown): NextResponse {
 
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
-  const q = (url.searchParams.get("q") ?? "").slice(0, MAX_QUERY_LENGTH);
+  const category = (url.searchParams.get("category") ?? "").trim().toLowerCase();
+  const categoryQuery = category ? getCategorySearchKeyword(category) : "";
+  const q = (url.searchParams.get("q") ?? categoryQuery).slice(0, MAX_QUERY_LENGTH);
   const requestedLimit = Number(
     url.searchParams.get("limit") ?? String(SEARCH_ENGINE_DEFAULTS.PAGE_SIZE),
   );
@@ -62,7 +68,11 @@ export async function GET(req: NextRequest) {
     trimmed,
   );
 
-  const cards = page.items
+  const categoryItems = category
+    ? filterProductsForCategory(page.items, category)
+    : page.items;
+
+  const cards = categoryItems
     .map((item) => ({ item, card: item.productCard ?? toProductCard(item) }))
     .filter(
       (row): row is { item: (typeof page.items)[number]; card: NonNullable<ReturnType<typeof toProductCard>> } =>
@@ -113,10 +123,10 @@ export async function GET(req: NextRequest) {
 
   return searchJson({
     products,
-    total: page.total,
+    total: category ? products.length : page.total,
     translated: wasTranslated ? searchQuery : null,
     storeCounts,
-    hasMore: page.hasMore,
+    hasMore: category ? false : page.hasMore,
     offset: 0,
     limit,
   });

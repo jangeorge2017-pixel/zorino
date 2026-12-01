@@ -4,7 +4,10 @@ import { searchProductsSurface } from "@/lib/canonical/consumption/search";
 import type { MockCategoryDetail } from "@/lib/mock/types";
 import type { Category } from "@/lib/types/entities";
 import { generateCategoryMetadata } from "@/lib/seo/metadata";
-import { getCategorySearchKeyword, productMatchesCategory } from "@/lib/data/category-keywords";
+import {
+  filterProductsForCategory,
+  getCategorySearchKeyword,
+} from "@/lib/data/category-keywords";
 
 type CategoryDetailPageProps = {
   params: Promise<{ slug: string; locale: string }>;
@@ -44,12 +47,7 @@ export default async function CategoryDetailPage({ params }: CategoryDetailPageP
   const keyword = getCategorySearchKeyword(slug);
   const allProducts = await searchProductsSurface(keyword, 60).catch(() => []);
 
-  // Filter products that actually belong to this category
-  const products = allProducts.filter((item) =>
-    productMatchesCategory(item.category, slug),
-  );
-
-  const displayProducts = products.length > 0 ? products : allProducts.slice(0, 24);
+  const displayProducts = filterProductsForCategory(allProducts, slug);
 
   const detail: MockCategoryDetail = {
     category: { ...category, productCount: displayProducts.length },

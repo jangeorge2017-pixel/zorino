@@ -634,3 +634,118 @@ html.light:has(.admin-shell) .bg-gray-900\/40 {
     flex: 1 1 100% !important;
   }
 }
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__link,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-mega-menu__trigger {
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__link,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-mega-menu__trigger {
+    font-size: 14px;
+  }
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link.is-active:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__link:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-mega-menu__trigger:hover {
+  color: #ffffff !important;
+  background: #4f46e5 !important;
+  border-color: #4f46e5 !important;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.22) !important;
+  text-shadow: none !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link:hover .zh-nav__link-text,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link.is-active:hover .zh-nav__link-text {
+  color: #ffffff !important;
+  filter: none !important;
+  text-shadow: none !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link:hover::after,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link.is-active:hover::after {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link:hover::before,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__link.is-active:hover::before {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__logo-lockup,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__logo-lockup,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .logo-lockup {
+  transform: scale(1.15) !important;
+  transform-origin: left center !important;
+  flex-shrink: 0 !important;
+}
+
+html[dir="rtl"]:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__logo-lockup,
+html[dir="rtl"]:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__logo-lockup,
+html[dir="rtl"]:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .logo-lockup {
+  transform-origin: right center !important;
+}
+
+@media (min-width: 640px) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__logo-lockup,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__logo-lockup,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .logo-lockup {
+    max-width: 175px !important;
+  }
+}
+
+@media (max-width: 767px) and (orientation: portrait) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__logo-lockup,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__logo-lockup,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .logo-lockup {
+    max-width: min(150px, calc((100vw - 266px) / 1.15)) !important;
+  }
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill {
+  color: #0f172a !important;
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06) !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__label {
+  color: #0f172a !important;
+  font-weight: 600 !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill:hover {
+  color: #3730a3 !important;
+  background: #eef2ff !important;
+  border-color: #a5b4fc !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill.is-active,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill.is-active {
+  color: #ffffff !important;
+  background: #4f46e5 !important;
+  border-color: #4f46e5 !important;
+  font-weight: 700 !important;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.22) !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill.is-active .zh-quick-nav__label,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill.is-active .zh-quick-nav__label {
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
