@@ -18,6 +18,7 @@ type AssetImageProps = {
   className?: string;
   fallback?: ReactNode;
   priority?: boolean;
+  onImageError?: () => void;
   /** Defaults: contain (full product visible); pass cover only when intentional crop is needed. */
   objectFit?: "cover" | "contain";
 };
@@ -37,6 +38,7 @@ export default function AssetImage({
   className,
   fallback,
   priority,
+  onImageError,
   objectFit,
 }: AssetImageProps) {
   const normalized = normalizeProductImageUrl(src) || PRODUCT_IMAGE_PLACEHOLDER;
@@ -89,11 +91,8 @@ export default function AssetImage({
   const isSvg = /\.svg(?:$|\?)/i.test(displaySrc);
 
   const handleError = () => {
-    if (displaySrc !== PRODUCT_IMAGE_PLACEHOLDER) {
-      setBroken(true);
-      return;
-    }
     setBroken(true);
+    onImageError?.();
   };
 
   const handleLoad = (event: SyntheticEvent<HTMLImageElement>) => {

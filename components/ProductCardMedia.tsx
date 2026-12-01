@@ -7,6 +7,7 @@ type ProductCardMediaProps = {
   alt?: string;
   fallback?: ReactNode;
   priority?: boolean;
+  onImageError?: () => void;
   /** Floating pills — top-left stack (store, then discount). */
   badges?: ReactNode;
   /** Floating pills — top-right (featured). */
@@ -19,6 +20,7 @@ export default function ProductCardMedia({
   alt = "",
   fallback,
   priority,
+  onImageError,
   badges,
   badgesEnd,
 }: ProductCardMediaProps) {
@@ -34,6 +36,7 @@ export default function ProductCardMedia({
           objectFit="cover"
           fallback={fallback}
           priority={priority}
+          onImageError={onImageError}
         />
       </div>
       {badges ? (

@@ -77,6 +77,13 @@ function db(client: SupabaseDb): any {
   return client;
 }
 
+function withHttpsImageFilter<T>(query: T): T {
+  const builder = query as { like?: (column: string, pattern: string) => T };
+  return typeof builder.like === "function"
+    ? builder.like("image_url", "https://%")
+    : query;
+}
+
 function normalizedWholeWordInTitle(hay: string, token: string): boolean {
   const normalizedHay = normalizeText(hay);
   const normalizedToken = normalizeText(token).trim();
@@ -564,14 +571,16 @@ async function scanRealMerchantNames(client: SupabaseDb): Promise<string[]> {
     upper: string | null,
   ): Promise<ScanRow[] | null> => {
     for (let attempt = 0; attempt < MERCHANT_SCAN_PAGE_ATTEMPTS; attempt++) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let query = (client as any)
-        .from("lowest_prices_today")
-        .select("id, store_name")
-        .in("country_code", [...CATALOG_COUNTRIES])
-        .in("currency", [...CATALOG_CURRENCIES])
-        .not("image_url", "is", null)
-        .neq("image_url", "")
+      let query = withHttpsImageFilter(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (client as any)
+          .from("lowest_prices_today")
+          .select("id, store_name")
+          .in("country_code", [...CATALOG_COUNTRIES])
+          .in("currency", [...CATALOG_CURRENCIES])
+          .not("image_url", "is", null)
+          .neq("image_url", ""),
+      )
         .in("provider", [...REAL_CATALOG_PROVIDERS])
         .order("id", { ascending: true })
         .limit(MERCHANT_SCAN_PAGE);
@@ -650,20 +659,22 @@ export async function getCatalogItemsFromDatabase(): Promise<NormalizedCatalogIt
     const chunk = storeNames.slice(i, i + PER_MERCHANT_CONCURRENCY);
     const results = await Promise.all(
       chunk.map(async (storeName) => {
-        const { data, error } = await sb
-          .from("lowest_prices_today")
-          .select(
-            "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
-          )
-          .in("country_code", [...CATALOG_COUNTRIES])
-          .in("currency", [...CATALOG_CURRENCIES])
-          .eq("store_name", storeName)
-          // Only real, image-bearing products enter the homepage catalog. The DB is
-          // ~92% image-covered (120K rows), but some store feeds stored empty image
-          // URLs that would otherwise resolve to placeholder cards. Filtering here
-          // surfaces real products with real images so valid URLs render.
-          .not("image_url", "is", null)
-          .neq("image_url", "")
+        const { data, error } = await withHttpsImageFilter(
+          sb
+            .from("lowest_prices_today")
+            .select(
+              "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
+            )
+            .in("country_code", [...CATALOG_COUNTRIES])
+            .in("currency", [...CATALOG_CURRENCIES])
+            .eq("store_name", storeName)
+            // Only real, image-bearing products enter the homepage catalog. The DB is
+            // ~92% image-covered (120K rows), but some store feeds stored empty image
+            // URLs that would otherwise resolve to placeholder cards. Filtering here
+            // surfaces real products with real images so valid URLs render.
+            .not("image_url", "is", null)
+            .neq("image_url", ""),
+        )
           .order("discount_percent", { ascending: false })
           .order("lowest_price", { ascending: false })
           .limit(PER_MERCHANT);
@@ -1311,17 +1322,18 @@ export async function getSyncedStoreResultsFromDatabase(
     if (!combinedOrFilter) return [];
     const strictIntent = analyzeStrictIntent(query, originalQuery);
 
-    const { data, error } = await db(supabase)
-      .from("lowest_prices_today")
-      .select(
-        "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
-      )
-      .in("provider", [...providers])
-      .or(combinedOrFilter)
-      .in("country_code", [...CATALOG_COUNTRIES])
-      .not("image_url", "is", null)
-      .neq("image_url", "")
-      .limit(Math.max(1, Math.min(limit, 60)));
+    const { data, error } = await withHttpsImageFilter(
+      db(supabase)
+        .from("lowest_prices_today")
+        .select(
+          "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
+        )
+        .in("provider", [...providers])
+        .or(combinedOrFilter)
+        .in("country_code", [...CATALOG_COUNTRIES])
+        .not("image_url", "is", null)
+        .neq("image_url", ""),
+    ).limit(Math.max(1, Math.min(limit, 60)));
 
     if (error || !data?.length) return [];
 
@@ -1391,15 +1403,17 @@ async function fetchStoreSearchRows(
   storeName: string,
 ): Promise<LowestPriceRow[]> {
   try {
-    const { data, error } = await db(supabase)
-      .from("lowest_prices_today")
-      .select(SEARCH_STORE_ROW_COLUMNS)
-      .eq("store_name", storeName)
-      .or(combinedOrFilter)
-      .in("country_code", [...CATALOG_COUNTRIES])
-      .in("currency", currencyCodes)
-      .not("image_url", "is", null)
-      .neq("image_url", "")
+    const { data, error } = await withHttpsImageFilter(
+      db(supabase)
+        .from("lowest_prices_today")
+        .select(SEARCH_STORE_ROW_COLUMNS)
+        .eq("store_name", storeName)
+        .or(combinedOrFilter)
+        .in("country_code", [...CATALOG_COUNTRIES])
+        .in("currency", currencyCodes)
+        .not("image_url", "is", null)
+        .neq("image_url", ""),
+    )
       .order("discount_percent", { ascending: false })
       .order("product_name", { ascending: true })
       .order("id", { ascending: true })
@@ -1648,16 +1662,18 @@ async function loadDeviceSearchCountFromDatabase(
   const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
   const ctx = deviceGuardSqlQueryContext(device);
 
-  const selected = db(supabase)
-    .from("lowest_prices_today")
-    .select(
-      "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
-    )
-    .or(combinedOrFilter)
-    .in("country_code", [...CATALOG_COUNTRIES])
-    .in("currency", currencyCodes)
-    .not("image_url", "is", null)
-    .neq("image_url", "");
+  const selected = withHttpsImageFilter(
+    db(supabase)
+      .from("lowest_prices_today")
+      .select(
+        "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
+      )
+      .or(combinedOrFilter)
+      .in("country_code", [...CATALOG_COUNTRIES])
+      .in("currency", currencyCodes)
+      .not("image_url", "is", null)
+      .neq("image_url", ""),
+  );
   for (const { regex } of ctx.excludeImatch) {
     selected.not("product_name", "imatch", regex.source);
   }
@@ -1779,14 +1795,16 @@ async function loadSearchResultsCountFromDatabase(
   const categoryIds = await categoryProductIdOrFilter(supabase, [query, originalQuery], 60);
   const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
 
-  const { count, error } = await db(supabase)
-    .from("lowest_prices_today")
-    .select("product_id", { count: "exact", head: true })
-    .or(combinedOrFilter)
-    .in("country_code", [...CATALOG_COUNTRIES])
-    .in("currency", currencyCodes)
-    .not("image_url", "is", null)
-    .neq("image_url", "");
+  const { count, error } = await withHttpsImageFilter(
+    db(supabase)
+      .from("lowest_prices_today")
+      .select("product_id", { count: "exact", head: true })
+      .or(combinedOrFilter)
+      .in("country_code", [...CATALOG_COUNTRIES])
+      .in("currency", currencyCodes)
+      .not("image_url", "is", null)
+      .neq("image_url", ""),
+  );
 
   if (error || typeof count !== "number") return 0;
   return count;
@@ -1896,19 +1914,21 @@ async function loadSearchResultsFromDatabasePaged(
 
   const deviceContext = device ? deviceGuardSqlQueryContext(device) : null;
 
-  const selected = db(supabase)
-    .from("lowest_prices_today")
-    .select(
-      "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
-      // Device legs rank + filter after the deep fetch, so they never ask
-      // PostgREST for an exact head count.
-      deviceContext ? undefined : { count: "exact" },
-    )
-    .or(combinedOrFilter)
-    .in("country_code", [...CATALOG_COUNTRIES])
-    .in("currency", currencyCodes)
-    .not("image_url", "is", null)
-    .neq("image_url", "");
+  const selected = withHttpsImageFilter(
+    db(supabase)
+      .from("lowest_prices_today")
+      .select(
+        "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
+        // Device legs rank + filter after the deep fetch, so they never ask
+        // PostgREST for an exact head count.
+        deviceContext ? undefined : { count: "exact" },
+      )
+      .or(combinedOrFilter)
+      .in("country_code", [...CATALOG_COUNTRIES])
+      .in("currency", currencyCodes)
+      .not("image_url", "is", null)
+      .neq("image_url", ""),
+  );
 
   if (deviceContext) {
     for (const { regex } of deviceContext.excludeImatch) {

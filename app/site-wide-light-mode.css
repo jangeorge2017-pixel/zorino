@@ -749,3 +749,29 @@ html[dir="rtl"]:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-t
   color: #ffffff !important;
   font-weight: 700 !important;
 }
+
+html[dir] .zh-nav .zh-nav__logo-lockup,
+html[dir] .zor-nav .zor-nav__logo-lockup,
+.logo-lockup {
+  width: auto !important;
+  min-width: 150px !important;
+  flex-shrink: 0 !important;
+  image-rendering: auto !important;
+}
+
+@media (min-width: 640px) {
+  html[dir] .zh-nav .zh-nav__logo-lockup,
+  html[dir] .zor-nav .zor-nav__logo-lockup,
+  .logo-lockup {
+    min-width: 175px !important;
+  }
+}
+
+@media (max-width: 767px) and (orientation: portrait) {
+  html[dir] .zh-nav .zh-nav__logo-lockup,
+  html[dir] .zor-nav .zor-nav__logo-lockup,
+  .logo-lockup {
+    min-width: 0 !important;
+    max-width: min(150px, calc((100vw - 266px) / 1.15)) !important;
+  }
+}

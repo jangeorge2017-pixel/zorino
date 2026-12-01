@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
+import { useState } from "react";
 import { Star } from "lucide-react";
 import StoreLogo from "@/components/StoreLogo";
 import ProductCardMedia from "@/components/ProductCardMedia";
@@ -76,9 +77,10 @@ export default function ListingProductCard({
   const tCommon = useTranslations("common");
   const tProduct = useTranslations("product");
   const locale = useLocale() as Locale;
+  const [imageError, setImageError] = useState(false);
   const toCardNumerals = (s: string) => (locale === "ar" ? toArabicNumerals(s) : s);
 
-  if (!isUsableRemoteProductImageUrl(product.imageSrc)) return null;
+  if (imageError || !isUsableRemoteProductImageUrl(product.imageSrc)) return null;
 
   const destination = resolveProductDestination(product.affiliateUrl, product.productUrl);
   if (!destination) return null;
@@ -127,6 +129,7 @@ export default function ListingProductCard({
         src={product.imageSrc}
         alt={product.name}
         fallback={undefined}
+        onImageError={() => setImageError(true)}
         badges={discountBadge}
         badgesEnd={storeBadge}
       />
