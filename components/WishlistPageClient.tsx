@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { Heart, Trash2 } from "lucide-react";
-import { Link } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import ProductCardMedia from "@/components/ProductCardMedia";
 import ProductCardActions from "@/components/ProductCardActions";
 import ListingProductCard from "@/components/ListingProductCard";
@@ -18,6 +18,7 @@ type WishlistPageClientProps = {
 export default function WishlistPageClient({
   recommendations = [],
 }: WishlistPageClientProps) {
+  const router = useRouter();
   const t = useTranslations("wishlist");
   const tCommon = useTranslations("common");
   const { formatPrice } = useIntlPreferences();
@@ -40,7 +41,7 @@ export default function WishlistPageClient({
           description={t("startAddingProducts")}
           actionLabel={t("browseDeals")}
           onAction={() => {
-            window.location.href = "/deals";
+            router.push("/deals");
           }}
         />
       </PageLayout>

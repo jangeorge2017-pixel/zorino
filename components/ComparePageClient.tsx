@@ -1,6 +1,6 @@
 "use client";
 
-import { Link } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import Button from "@/components/ui/Button";
@@ -21,6 +21,7 @@ type ComparePageClientProps = {
 type QuickFilter = "all" | "savings" | "lowest" | "multi_store";
 
 export default function ComparePageClient({ products }: ComparePageClientProps) {
+  const router = useRouter();
   const t = useTranslations("compare");
   const tCommon = useTranslations("common");
   const [sortBy, setSortBy] = useState("savings");
@@ -132,7 +133,7 @@ export default function ComparePageClient({ products }: ComparePageClientProps) 
             description={t("emptyDescription")}
             actionLabel={t("browseProducts")}
             onAction={() => {
-              window.location.href = "/products";
+              router.push("/products");
             }}
           />
         ) : showCuratedSections ? (

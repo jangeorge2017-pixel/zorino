@@ -766,6 +766,7 @@ export function setSupabaseAnonClientForTests(
   factory: (() => SupabaseDb | null) | null,
 ): void {
   supabaseClientFactoryForTests = factory;
+  searchResultCacheEpoch += 1;
 }
 
 /** Test-only: inject a fake merged-catalog fallback count source. */
@@ -805,6 +806,7 @@ export function setCatalogCountSourceForTests(source: {
 /** Test-only: restore all count seams and forget the known-good count. */
 export function resetRealCatalogProductCountForTests(): void {
   supabaseClientFactoryForTests = null;
+  searchResultCacheEpoch += 1;
   catalogFallbackCountForTests = null;
   productCountWriterForTests = null;
   productCountReaderForTests = null;
@@ -1364,50 +1366,48 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
-const PER_STORE_SEARCH_LIMIT = 8;
-const SEARCH_STORE_DISCOVERY_LIMIT = 300;
+const SEARCH_CANDIDATE_POOL_LIMIT = 60;
+const SEARCH_RESULT_CACHE_TTL_MS = 3 * 60_000;
+const SEARCH_RESULT_CACHE_MAX_ENTRIES = 30;
 
-async function discoverSearchStoreNames(
-  supabase: SupabaseDb,
-  combinedOrFilter: string,
-): Promise<string[]> {
-  let names: string[] = [];
-  try {
-    names = await getRealMerchantNames(supabase);
-  } catch {
-    names = [];
-  }
-  if (names.length > 0) return names;
+type SearchResultCacheEntry = {
+  items: SearchResultItem[];
+  expiresAt: number;
+};
 
-  const { data, error } = await db(supabase)
-    .from("lowest_prices_today")
-    .select("store_name")
-    .or(combinedOrFilter)
-    .in("country_code", [...CATALOG_COUNTRIES])
-    .in("currency", currencyCodes)
-    .limit(SEARCH_STORE_DISCOVERY_LIMIT);
-  if (error || !data?.length) return [];
+const searchResultCache = new Map<string, SearchResultCacheEntry>();
+let searchResultCacheEpoch = 0;
 
-  return Array.from(
-    new Set(
-      data
-        .map((row: { store_name?: unknown }) => String(row.store_name ?? "").trim())
-        .filter((name: string) => name.length > 0),
-    ),
-  );
+function searchResultCacheKey(
+  query: string,
+  limit: number,
+  useFuzzyMatch: boolean,
+  originalQuery?: string,
+): string {
+  return [
+    getSearchCacheVersion(),
+    String(searchResultCacheEpoch),
+    query.trim().toLowerCase(),
+    (originalQuery ?? "").trim().toLowerCase(),
+    String(limit),
+    useFuzzyMatch ? "fuzzy" : "strict",
+  ].join("|");
 }
 
-async function fetchStoreSearchRows(
+/** Test hook - clears the in-memory search result cache between tests. */
+export function resetSearchResultCacheForTests(): void {
+  searchResultCache.clear();
+}
+
+async function loadSearchCandidatePool(
   supabase: SupabaseDb,
   combinedOrFilter: string,
-  storeName: string,
 ): Promise<LowestPriceRow[]> {
   try {
     const { data, error } = await withHttpsImageFilter(
       db(supabase)
         .from("lowest_prices_today")
         .select(SEARCH_STORE_ROW_COLUMNS)
-        .eq("store_name", storeName)
         .or(combinedOrFilter)
         .in("country_code", [...CATALOG_COUNTRIES])
         .in("currency", currencyCodes)
@@ -1417,47 +1417,12 @@ async function fetchStoreSearchRows(
       .order("discount_percent", { ascending: false })
       .order("product_name", { ascending: true })
       .order("id", { ascending: true })
-      .limit(PER_STORE_SEARCH_LIMIT);
+      .limit(SEARCH_CANDIDATE_POOL_LIMIT);
     if (error || !data?.length) return [];
     return data as unknown as LowestPriceRow[];
   } catch {
     return [];
   }
-}
-
-function interleaveStoreRows(
-  perStoreRows: readonly (readonly LowestPriceRow[])[],
-): LowestPriceRow[] {
-  const queues = perStoreRows
-    .filter((rows) => rows.length > 0)
-    .map((rows) => [...rows]);
-  const rows: LowestPriceRow[] = [];
-  let progressed = true;
-  while (progressed) {
-    progressed = false;
-    for (const queue of queues) {
-      const row = queue.shift();
-      if (!row) continue;
-      rows.push(row);
-      progressed = true;
-    }
-  }
-  return rows;
-}
-
-async function loadSearchCandidatePool(
-  supabase: SupabaseDb,
-  combinedOrFilter: string,
-): Promise<LowestPriceRow[]> {
-  const storeNames = await discoverSearchStoreNames(supabase, combinedOrFilter);
-  if (storeNames.length === 0) return [];
-
-  const perStoreRows = await Promise.all(
-    storeNames.map((storeName) =>
-      fetchStoreSearchRows(supabase, combinedOrFilter, storeName),
-    ),
-  );
-  return interleaveStoreRows(perStoreRows);
 }
 
 async function loadSearchResultsFromDatabase(
@@ -1466,6 +1431,16 @@ async function loadSearchResultsFromDatabase(
   useFuzzyMatch = false,
   originalQuery?: string,
 ): Promise<SearchResultItem[]> {
+  const cacheKey = searchResultCacheKey(query, limit, useFuzzyMatch, originalQuery);
+  const cached = searchResultCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    // Refresh recency so the bounded map behaves as an LRU, not plain FIFO.
+    searchResultCache.delete(cacheKey);
+    searchResultCache.set(cacheKey, cached);
+    return cached.items;
+  }
+  if (cached) searchResultCache.delete(cacheKey);
+
   const supabase = supabaseClientFactoryForTests
     ? supabaseClientFactoryForTests()
     : createSupabaseAnonClient();
@@ -1522,6 +1497,9 @@ async function loadSearchResultsFromDatabase(
 
   sortByCombinedRelevance(results, query, originalQuery);
 
+  // One-by-one in-memory round robin by store (max 1 consecutive pick from the
+  // same store while peers still have stock) over the single lightweight
+  // candidate pool - no per-store DB round trips.
   const balanced = balanceFlatMarketplaceList(
     results,
     storeKeyForResult,
@@ -1530,7 +1508,19 @@ async function loadSearchResultsFromDatabase(
     1,
   );
 
-  return balanced.slice(0, limit);
+  const finalResults = balanced.slice(0, limit);
+  if (finalResults.length > 0) {
+    setBoundedCacheEntry(
+      searchResultCache,
+      cacheKey,
+      {
+        items: finalResults,
+        expiresAt: Date.now() + SEARCH_RESULT_CACHE_TTL_MS,
+      },
+      SEARCH_RESULT_CACHE_MAX_ENTRIES,
+    );
+  }
+  return finalResults;
 }
 
 /**

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import AssetImage from "@/components/AssetImage";
 import Button from "@/components/ui/Button";
 import PriceComparisonTable, { ComparePriceSummary } from "@/components/PriceComparisonTable";

@@ -813,4 +813,35 @@ html[dir] .zor-nav .zor-nav__logo-lockup,
     color: #0f172a !important;
     font-weight: 800 !important;
   }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__profile-copy strong,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__profile strong {
+    color: #0f172a !important;
+    font-weight: 800 !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav-mobile-menu__header,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__mobile-menu-header {
+    background: #ffffff !important;
+    border: 1px solid rgba(15, 23, 42, 0.12) !important;
+    box-shadow: 0 18px 44px rgba(2, 6, 23, 0.18) !important;
+    z-index: 1 !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav-mobile-menu__hello,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__mobile-menu-hello {
+    color: #0f172a !important;
+    font-size: 16px !important;
+    font-weight: 800 !important;
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav-mobile-menu__close,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav__mobile-menu-close {
+    color: #0f172a !important;
+    border-color: rgba(15, 23, 42, 0.18) !important;
+    background: #f1f5f9 !important;
+  }
 }

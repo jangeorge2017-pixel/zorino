@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import { Search, Heart, Bell, ChevronDown, Crown } from "lucide-react";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import { ZorinoLogo } from "@/components/ZorinoLogo";

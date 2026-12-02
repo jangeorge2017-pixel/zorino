@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import Button from "@/components/ui/Button";
 import { ArrowLeft } from "lucide-react";
 import type { MockCategoryDetail } from "@/lib/mock/types";

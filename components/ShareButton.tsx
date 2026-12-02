@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback } from "react";
+import { useLocale } from "next-intl";
 import { Share2 } from "lucide-react";
+import { getPathname } from "@/i18n/navigation";
 
 type ShareButtonProps = {
   productId: string;
@@ -9,11 +11,17 @@ type ShareButtonProps = {
 };
 
 export default function ShareButton({ productId, productName }: ShareButtonProps) {
+  const locale = useLocale();
+
   const handleShare = useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.stopPropagation();
-      const url = `${window.location.origin}/product/${productId}`;
+      const pathname = getPathname({
+        href: `/product/${encodeURIComponent(productId)}`,
+        locale,
+      });
+      const url = new URL(pathname, window.location.origin).toString();
 
       try {
         if (navigator.share) {
@@ -25,7 +33,7 @@ export default function ShareButton({ productId, productName }: ShareButtonProps
         /* user cancelled or clipboard blocked */
       }
     },
-    [productId, productName],
+    [locale, productId, productName],
   );
 
   return (
