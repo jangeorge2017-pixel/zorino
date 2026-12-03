@@ -1,0 +1,156 @@
+import { NextRequest, NextResponse } from "next/server";
+import { compareProductsForQuery } from "@/lib/data/multi-store-comparison";
+import type { CompareOffer, CompareProductResult } from "@/services/compare";
+
+export const maxDuration = 60;
+
+const MAX_QUERY_LENGTH = 120;
+const MAX_COMPARE_GROUPS = 4;
+const DEFAULT_COMPARE_GROUPS = 3;
+const COMPARE_API_CACHE_TTL_MS = 5 * 60_000;
+const COMPARE_API_CACHE_MAX_ENTRIES = 50;
+
+type SlimOffer = {
+  id: string;
+  storeId: string;
+  store: string;
+  provider: string | null;
+  price: number;
+  originalPrice: number | null;
+  currency: string;
+  productUrl: string | null;
+  inStock: boolean;
+  isLowest: boolean;
+  discountPercent: number;
+};
+
+type SlimCompareProduct = {
+  id: string;
+  name: string;
+  imageUrl: string;
+  brand: string | null;
+  categorySlug: string | null;
+  currency: string;
+  rating: number | null;
+  reviewCount: number;
+  offers: SlimOffer[];
+  lowestPrice: number;
+  highestPrice: number;
+  providerCount: number;
+  savingsPercent: number;
+  cheapestStoreName: string;
+  detailHref: string | null;
+};
+
+type CompareResponse = {
+  query: string;
+  total: number;
+  products: SlimCompareProduct[];
+};
+
+type CompareCacheEntry = { body: CompareResponse; expiresAt: number };
+const compareApiCache = new Map<string, CompareCacheEntry>();
+
+function readCompareApiCache(key: string): CompareResponse | null {
+  const cached = compareApiCache.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    compareApiCache.delete(key);
+    return null;
+  }
+  compareApiCache.delete(key);
+  compareApiCache.set(key, cached);
+  return cached.body;
+}
+
+function writeCompareApiCache(key: string, body: CompareResponse): void {
+  compareApiCache.delete(key);
+  compareApiCache.set(key, {
+    body,
+    expiresAt: Date.now() + COMPARE_API_CACHE_TTL_MS,
+  });
+  while (compareApiCache.size > COMPARE_API_CACHE_MAX_ENTRIES) {
+    const oldest = compareApiCache.keys().next().value;
+    if (oldest === undefined) break;
+    compareApiCache.delete(oldest);
+  }
+}
+
+function compareJson(body: CompareResponse): NextResponse {
+  const response = NextResponse.json(body);
+  response.headers.set(
+    "Cache-Control",
+    "public, s-maxage=120, stale-while-revalidate=300",
+  );
+  response.headers.set(
+    "Vary",
+    "Cookie, x-vercel-ip-country, cf-ipcountry, x-country-code, cloudfront-viewer-country, accept-language",
+  );
+  return response;
+}
+
+function slimOffer(offer: CompareOffer): SlimOffer {
+  return {
+    id: offer.id,
+    storeId: offer.storeId,
+    store: offer.store?.name ?? offer.provider ?? "Store",
+    provider: offer.provider ?? null,
+    price: offer.price,
+    originalPrice: offer.originalPrice ?? null,
+    currency: offer.currency,
+    productUrl: offer.externalUrl ?? null,
+    inStock: offer.inStock,
+    isLowest: offer.isLowest === true,
+    discountPercent: offer.discountPercent,
+  };
+}
+
+function slimCompareProduct(result: CompareProductResult): SlimCompareProduct {
+  const product = result.product;
+  return {
+    id: product.id,
+    name: product.name,
+    imageUrl: product.imageUrl,
+    brand: product.brand ?? null,
+    categorySlug: product.categorySlug ?? null,
+    currency: product.currency,
+    rating: product.rating ?? null,
+    reviewCount: product.reviewCount,
+    offers: result.offers.map(slimOffer),
+    lowestPrice: result.lowestPrice,
+    highestPrice: result.highestPrice,
+    providerCount: result.providerCount,
+    savingsPercent: result.savingsPercent,
+    cheapestStoreName: result.cheapestStoreName,
+    detailHref: result.detailHref ?? null,
+  };
+}
+
+export async function GET(req: NextRequest) {
+  const url = new URL(req.url);
+  const query = (url.searchParams.get("q") ?? "").trim().slice(0, MAX_QUERY_LENGTH);
+  if (!query) return compareJson({ query: "", total: 0, products: [] });
+
+  const requestedLimit = Number(url.searchParams.get("limit") ?? DEFAULT_COMPARE_GROUPS);
+  const limit = Number.isFinite(requestedLimit)
+    ? Math.min(Math.max(1, Math.floor(requestedLimit)), MAX_COMPARE_GROUPS)
+    : DEFAULT_COMPARE_GROUPS;
+
+  const cacheKey = `${query.toLowerCase()}|${limit}`;
+  const cached = readCompareApiCache(cacheKey);
+  if (cached) return compareJson(cached);
+
+  try {
+    const results = await compareProductsForQuery(query, limit);
+    const body: CompareResponse = {
+      query,
+      total: results.length,
+      products: results.map(slimCompareProduct),
+    };
+    writeCompareApiCache(cacheKey, body);
+    return compareJson(body);
+  } catch (error) {
+    console.error("[api/compare] Comparison failed:", error);
+    return compareJson({ query, total: 0, products: [] });
+  }
+}

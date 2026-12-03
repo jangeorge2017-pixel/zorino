@@ -125,7 +125,7 @@ function passesStrictTitle(name: string, intent: StrictIntent | null): boolean {
 
 const STRICT_TIER1_MIN_RESULTS = 12;
 const SEARCH_STORE_ROW_COLUMNS =
-  "id, product_id, product_name, image_url, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency";
+  "id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency";
 
 const BRAND_FAMILIES: ReadonlyArray<{
   family: string;
@@ -1366,9 +1366,9 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
-const SEARCH_CANDIDATE_POOL_LIMIT = 60;
-const SEARCH_RESULT_CACHE_TTL_MS = 3 * 60_000;
-const SEARCH_RESULT_CACHE_MAX_ENTRIES = 40;
+const SEARCH_CANDIDATE_POOL_LIMIT = 80;
+const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60_000;
+const SEARCH_RESULT_CACHE_MAX_ENTRIES = 50;
 
 type SearchResultCacheEntry = {
   items: SearchResultItem[];

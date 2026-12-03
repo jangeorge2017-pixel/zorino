@@ -25,8 +25,8 @@ const MAX_QUERY_LENGTH = 120;
 
 // Bounded in-memory LRU for repeated searches (typing back/forth, compare
 // revisits). Read-only: nothing is written back to the database.
-const SEARCH_API_CACHE_TTL_MS = 30_000;
-const SEARCH_API_CACHE_MAX_ENTRIES = 40;
+const SEARCH_API_CACHE_TTL_MS = 5 * 60_000;
+const SEARCH_API_CACHE_MAX_ENTRIES = 50;
 type SearchApiCacheEntry = { body: unknown; expiresAt: number };
 const searchApiCache = new Map<string, SearchApiCacheEntry>();
 
@@ -54,7 +54,7 @@ function writeSearchApiCache(key: string, body: unknown): void {
 
 function searchJson(body: unknown): NextResponse {
   const response = NextResponse.json(body);
-  response.headers.set("Cache-Control", "public, s-maxage=30, stale-while-revalidate=300");
+  response.headers.set("Cache-Control", "public, s-maxage=120, stale-while-revalidate=300");
   response.headers.set(
     "Vary",
     "Cookie, x-vercel-ip-country, cf-ipcountry, x-country-code, cloudfront-viewer-country, accept-language",

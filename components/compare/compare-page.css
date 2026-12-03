@@ -493,6 +493,57 @@
   color: var(--compare-accent-soft);
 }
 
+.zor-compare-page__empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zor-space-5);
+}
+
+.zor-compare-page__suggestions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--zor-space-3);
+  text-align: center;
+}
+
+.zor-compare-page__suggestions-title {
+  margin: 0;
+  font-size: var(--zor-text-sm);
+  font-weight: var(--zor-weight-semibold);
+  color: var(--zor-text-soft);
+}
+
+.zor-compare-page__suggestions-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--zor-space-2);
+}
+
+.zor-compare-page__suggestion {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--compare-border);
+  border-radius: 999px;
+  background: rgba(34, 211, 238, 0.06);
+  color: #cffafe;
+  font-size: var(--zor-text-sm);
+  font-weight: var(--zor-weight-medium);
+  text-decoration: none;
+  transition:
+    background var(--zor-duration) var(--zor-ease),
+    border-color var(--zor-duration) var(--zor-ease),
+    color var(--zor-duration) var(--zor-ease);
+}
+
+.zor-compare-page__suggestion:hover {
+  background: rgba(34, 211, 238, 0.14);
+  border-color: var(--compare-accent-soft);
+  color: #ecfeff;
+}
+
 /* ─── CTA block ─── */
 .zor-compare-page__cta {
   position: relative;

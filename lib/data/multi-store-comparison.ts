@@ -11,6 +11,12 @@ import {
 import { clusterSignature } from "@/lib/search/cluster";
 import { normalizeText } from "@/lib/search/text-normalization";
 import { translateSearchQuery } from "@/lib/search/query-translation";
+import {
+  buildFingerprintQuery,
+  extractProductFingerprint,
+  fingerprintGroupKeyForTarget,
+  matchProductFingerprint,
+} from "@/lib/search/product-fingerprint";
 
 /**
  * Multi-store comparison enrichment.
@@ -248,9 +254,24 @@ export function scoreCompareCandidate(
   const ratio = candidate.price / basePrice;
   if (ratio < MIN_PRICE_RATIO || ratio > MAX_PRICE_RATIO) return null;
 
-  if (sharedCoreTokens(baseName, candidate.name) < 1) return null;
-  const score = titleSimilarity(baseName, candidate.name);
-  if (score < MIN_TITLE_SIMILARITY) return null;
+  const fingerprint = matchProductFingerprint(
+    extractProductFingerprint(baseName),
+    extractProductFingerprint(candidate.name),
+  );
+  if (fingerprint.conflict) return null;
+
+  const legacyScore = titleSimilarity(baseName, candidate.name);
+  const legacyQualifies =
+    sharedCoreTokens(baseName, candidate.name) >= 1 &&
+    legacyScore >= MIN_TITLE_SIMILARITY;
+  if (fingerprint.tier === 0 && !legacyQualifies) return null;
+
+  const score =
+    fingerprint.tier === 1
+      ? Math.max(legacyScore, 0.95)
+      : fingerprint.tier === 2
+        ? Math.max(legacyScore, 0.8)
+        : legacyScore;
 
   return { item: candidate, score, ratio, storeSlug };
 }
@@ -412,9 +433,18 @@ export async function enrichCompareResults(
 
 export async function collectMatchingListingsAcrossStores(
   query: string,
-  limit = 60,
+  limit = 80,
 ): Promise<SearchResultItem[]> {
-  const smartQuery = buildSmartModelQuery(query) || query.trim();
+  const targetFingerprint = extractProductFingerprint(query);
+  const hasFingerprintIdentity = Boolean(
+    targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
+  );
+  const smartModelQuery = buildSmartModelQuery(query);
+  const fingerprintQuery = buildFingerprintQuery(query);
+  const smartQuery =
+    (targetFingerprint.model || targetFingerprint.specs.length > 0
+      ? fingerprintQuery || smartModelQuery
+      : smartModelQuery || fingerprintQuery) || query.trim();
   if (!smartQuery) return [];
 
   const [live, imported] = await Promise.all([
@@ -430,19 +460,37 @@ export async function collectMatchingListingsAcrossStores(
 
   const seen = new Set<string>();
   const matched: SearchResultItem[] = [];
+  const rank = new Map<string, number>();
   for (const item of [...live, ...imported]) {
     if (!item.name || item.price <= 0) continue;
     if (!isValidProductDestinationUrl(item.affiliateUrl)) continue;
-    if (smartMatchScore(query, item.name) <= 0) continue;
-    const key = `${item.storeSlug || item.store}|${normalizeText(item.name)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const itemKey = `${item.storeSlug || item.store}|${normalizeText(item.name)}`;
+    if (seen.has(itemKey)) continue;
+
+    if (hasFingerprintIdentity) {
+      const fingerprint = matchProductFingerprint(
+        targetFingerprint,
+        extractProductFingerprint(item.name),
+      );
+      if (fingerprint.tier === 0) continue;
+      rank.set(
+        itemKey,
+        (fingerprint.tier === 1 ? 1_000_000 : 500_000) + fingerprint.score,
+      );
+    } else {
+      const score = smartMatchScore(query, item.name);
+      if (score <= 0) continue;
+      rank.set(itemKey, score);
+    }
+
+    seen.add(itemKey);
     matched.push(item);
   }
 
   return matched.sort(
     (a, b) =>
-      smartMatchScore(query, b.name) - smartMatchScore(query, a.name) ||
+      (rank.get(`${b.storeSlug || b.store}|${normalizeText(b.name)}`) ?? 0) -
+        (rank.get(`${a.storeSlug || a.store}|${normalizeText(a.name)}`) ?? 0) ||
       a.price - b.price,
   );
 }
@@ -563,7 +611,7 @@ export async function compareProductsForQuery(
   const translation = await translateSearchQuery(target);
   const searchQuery = translation.translatedQuery || target;
 
-  const candidates = await collectMatchingListingsAcrossStores(searchQuery);
+  const candidates = await collectMatchingListingsAcrossStores(searchQuery, 80);
   if (candidates.length === 0) return [];
   if (candidates.length === 1) {
     const detailHref = `/compare?q=${encodeURIComponent(target)}`;
@@ -576,10 +624,28 @@ export async function compareProductsForQuery(
     return single;
   }
 
+  const targetFingerprint = extractProductFingerprint(searchQuery);
+  const useFingerprintGroups = Boolean(
+    targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
+  );
+  const fingerprintRank = (item: SearchResultItem) =>
+    matchProductFingerprint(
+      targetFingerprint,
+      extractProductFingerprint(item.name),
+    );
+
   const groups = new Map<string, SearchResultItem[]>();
   for (const item of candidates) {
-    const signature = clusterSignature(item.name);
-    const key = signature.key || normalizeText(item.name);
+    let key: string;
+    if (useFingerprintGroups) {
+      const fingerprint = extractProductFingerprint(item.name);
+      const match = matchProductFingerprint(targetFingerprint, fingerprint);
+      if (match.tier === 0) continue;
+      key = fingerprintGroupKeyForTarget(targetFingerprint, fingerprint);
+    } else {
+      const signature = clusterSignature(item.name);
+      key = signature.key || normalizeText(item.name);
+    }
     const group = groups.get(key);
     if (group) group.push(item);
     else groups.set(key, [item]);
@@ -587,11 +653,18 @@ export async function compareProductsForQuery(
 
   const scoredResults: { result: CompareProductResult; score: number }[] = [];
   for (const group of groups.values()) {
-    group.sort(
-      (a, b) =>
+    group.sort((a, b) => {
+      if (useFingerprintGroups) {
+        const left = fingerprintRank(a);
+        const right = fingerprintRank(b);
+        if (left.tier !== right.tier) return right.tier - left.tier;
+        if (left.score !== right.score) return right.score - left.score;
+      }
+      return (
         smartMatchScore(searchQuery, b.name) - smartMatchScore(searchQuery, a.name) ||
-        a.price - b.price,
-    );
+        a.price - b.price
+      );
+    });
     const representative = group[0];
     // Exactly ONE lowest-priced listing per distinct store — never several
     // offers from the same store in the target comparison.
@@ -604,7 +677,16 @@ export async function compareProductsForQuery(
     const offers = [...bestPerStore.values()]
       .map((item) => offerFromSearchItem(item, representative.id))
       .sort((a, b) => a.price - b.price);
-    const detailQuery = buildSmartModelQuery(representative.name) || representative.name;
+    const representativeFingerprint = extractProductFingerprint(representative.name);
+    const detailQuery =
+      (representativeFingerprint.model || representativeFingerprint.specs.length > 0
+        ? representativeFingerprint.query
+        : buildSmartModelQuery(representative.name)) ||
+      representativeFingerprint.query ||
+      representative.name;
+    const representativeMatch = useFingerprintGroups
+      ? fingerprintRank(representative)
+      : null;
     scoredResults.push({
       result: summarizeCompareGroup(
         productFromSearchItem(representative),
@@ -614,7 +696,11 @@ export async function compareProductsForQuery(
       // Prefer the group whose title is the closest match to the target, then
       // the one carried by the most stores. This prevents a cheap accessory
       // cluster from hijacking a target-device comparison.
-      score: smartMatchScore(searchQuery, representative.name),
+      score: representativeMatch
+        ? (representativeMatch.tier === 1 ? 1_000_000 : 500_000) +
+          representativeMatch.score * 100 +
+          smartMatchScore(searchQuery, representative.name)
+        : smartMatchScore(searchQuery, representative.name),
     });
   }
 

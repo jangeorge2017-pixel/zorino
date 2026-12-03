@@ -39,6 +39,13 @@ export default function ComparePageClient({
     { id: "lowest", label: t("quickLowest") },
     { id: "multi_store", label: t("quickMultiStore") },
   ];
+  const emptySuggestions = [
+    { label: t("suggestionWashingMachine"), query: "washing machine" },
+    { label: t("suggestionRefrigerator"), query: "refrigerator" },
+    { label: t("suggestionSmartTv"), query: "smart tv 43 inch" },
+    { label: t("suggestionIphone"), query: "iphone 15" },
+    { label: t("suggestionAirConditioner"), query: "air conditioner" },
+  ];
 
   const stats = useMemo(() => {
     const storeCount = products.reduce((sum, item) => sum + item.providerCount, 0);
@@ -138,14 +145,32 @@ export default function ComparePageClient({
         </div>
 
         {products.length === 0 ? (
-          <PageEmptyState
-            title={t("noProductsToCompare")}
-            description={t("emptyDescription")}
-            actionLabel={t("browseProducts")}
-            onAction={() => {
-              router.push("/products");
-            }}
-          />
+          <div className="zor-compare-page__empty">
+            <PageEmptyState
+              title={t("noProductsToCompare")}
+              description={t("emptyDescription")}
+              actionLabel={t("browseProducts")}
+              onAction={() => {
+                router.push("/products");
+              }}
+            />
+            <div className="zor-compare-page__suggestions">
+              <p className="zor-compare-page__suggestions-title">
+                {t("emptySuggestionsTitle")}
+              </p>
+              <div className="zor-compare-page__suggestions-list">
+                {emptySuggestions.map((suggestion) => (
+                  <Link
+                    key={suggestion.query}
+                    href={`/compare?q=${encodeURIComponent(suggestion.query)}`}
+                    className="zor-compare-page__suggestion"
+                  >
+                    {suggestion.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </div>
         ) : showCuratedSections ? (
           <div className="zor-compare-page__sections">
             {sections.map((section) => (

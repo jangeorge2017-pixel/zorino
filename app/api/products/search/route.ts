@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { searchProductsSurface } from "@/lib/canonical/consumption/search";
 import { translateSearchQuery } from "@/lib/search/query-translation";
 import { buildCombinedSearchOrFilter } from "@/lib/integration/word-match-filter";
@@ -9,8 +9,8 @@ import type { ListingCondition } from "@/lib/search/types";
 const MAX_SEARCH_LIMIT = 60;
 
 // Bounded in-memory LRU for repeated searches. Read-only (no DB writes).
-const PRODUCT_SEARCH_CACHE_TTL_MS = 30_000;
-const PRODUCT_SEARCH_CACHE_MAX_ENTRIES = 40;
+const PRODUCT_SEARCH_CACHE_TTL_MS = 5 * 60_000;
+const PRODUCT_SEARCH_CACHE_MAX_ENTRIES = 50;
 type ProductSearchCacheEntry = { body: unknown; expiresAt: number };
 const productSearchCache = new Map<string, ProductSearchCacheEntry>();
 
@@ -65,6 +65,16 @@ function sanitizeFilterValue(value: string): string {
   return value;
 }
 
+function productSearchJson(body: unknown): NextResponse {
+  const response = NextResponse.json(body);
+  response.headers.set("Cache-Control", "public, s-maxage=120, stale-while-revalidate=300");
+  response.headers.set(
+    "Vary",
+    "Cookie, x-vercel-ip-country, cf-ipcountry, x-country-code, cloudfront-viewer-country, accept-language",
+  );
+  return response;
+}
+
 function mapProductRow(p: ProductRow) {
   const affiliateUrl = p.affiliate_url ?? p.external_url ?? "";
   const originalPrice = p.original_price ?? p.lowest_price;
@@ -94,7 +104,7 @@ function mapProductRow(p: ProductRow) {
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const rawQuery = url.searchParams.get("q")?.trim() || "";
-  if (!rawQuery) return NextResponse.json([]);
+  if (!rawQuery) return productSearchJson([]);
 
   // Extract and sanitize any filter params that might leak garbage
   const storeParam = sanitizeFilterValue(url.searchParams.get("store") || "");
@@ -104,7 +114,7 @@ export async function GET(req: NextRequest) {
   const q = decodeURIComponent(rawQuery);
   const cacheKey = [q.toLowerCase(), storeParam, minPriceParam, maxPriceParam].join("|");
   const cached = readProductSearchCache(cacheKey);
-  if (cached) return NextResponse.json(cached);
+  if (cached) return productSearchJson(cached);
 
   const { translatedQuery, isArabic, isFrancoArab } = await translateSearchQuery(q);
   const searchQuery = translatedQuery || q;
@@ -161,9 +171,9 @@ export async function GET(req: NextRequest) {
     }
 
     writeProductSearchCache(cacheKey, results);
-    return NextResponse.json(results);
+    return productSearchJson(results);
   } catch (error) {
     console.error("[api/products/search] Search failed:", error);
-    return NextResponse.json([]);
+    return productSearchJson([]);
   }
 }
