@@ -10,6 +10,7 @@ import {
 } from "@/lib/search/model-matcher";
 import { clusterSignature } from "@/lib/search/cluster";
 import { normalizeText } from "@/lib/search/text-normalization";
+import { translateSearchQuery } from "@/lib/search/query-translation";
 
 /**
  * Multi-store comparison enrichment.
@@ -508,19 +509,71 @@ function summarizeCompareGroup(
   };
 }
 
+const COMPARE_QUERY_CACHE_TTL_MS = 5 * 60_000;
+const COMPARE_QUERY_CACHE_MAX_ENTRIES = 40;
+
+type CompareQueryCacheEntry = {
+  results: CompareProductResult[];
+  expiresAt: number;
+};
+
+const compareQueryCache = new Map<string, CompareQueryCacheEntry>();
+
+function readCompareQueryCache(key: string): CompareProductResult[] | null {
+  const cached = compareQueryCache.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    compareQueryCache.delete(key);
+    return null;
+  }
+  // Refresh recency so the bounded map behaves as an LRU, not plain FIFO.
+  compareQueryCache.delete(key);
+  compareQueryCache.set(key, cached);
+  return cached.results;
+}
+
+function writeCompareQueryCache(key: string, results: CompareProductResult[]): void {
+  if (results.length === 0) return;
+  compareQueryCache.delete(key);
+  compareQueryCache.set(key, {
+    results,
+    expiresAt: Date.now() + COMPARE_QUERY_CACHE_TTL_MS,
+  });
+  while (compareQueryCache.size > COMPARE_QUERY_CACHE_MAX_ENTRIES) {
+    const oldest = compareQueryCache.keys().next().value;
+    if (oldest === undefined) break;
+    compareQueryCache.delete(oldest);
+  }
+}
+
+/** Focused cross-store comparison for one searched product title/model. */
 export async function compareProductsForQuery(
   query: string,
   maxGroups = 6,
 ): Promise<CompareProductResult[]> {
-  const candidates = await collectMatchingListingsAcrossStores(query);
+  const target = query.trim();
+  if (!target) return [];
+
+  const cacheKey = `${target.toLowerCase()}|${maxGroups}`;
+  const cached = readCompareQueryCache(cacheKey);
+  if (cached) return cached;
+
+  // Arabic / Franco-Arab titles must be translated before the English
+  // marketplace connectors and title matchers can find the same product.
+  const translation = await translateSearchQuery(target);
+  const searchQuery = translation.translatedQuery || target;
+
+  const candidates = await collectMatchingListingsAcrossStores(searchQuery);
   if (candidates.length === 0) return [];
   if (candidates.length === 1) {
-    const detailHref = `/compare?q=${encodeURIComponent(query.trim())}`;
-    return [summarizeCompareGroup(
+    const detailHref = `/compare?q=${encodeURIComponent(target)}`;
+    const single = [summarizeCompareGroup(
       productFromSearchItem(candidates[0]),
       [offerFromSearchItem(candidates[0], candidates[0].id)],
       detailHref,
     )];
+    writeCompareQueryCache(cacheKey, single);
+    return single;
   }
 
   const groups = new Map<string, SearchResultItem[]>();
@@ -532,14 +585,16 @@ export async function compareProductsForQuery(
     else groups.set(key, [item]);
   }
 
-  const results: CompareProductResult[] = [];
+  const scoredResults: { result: CompareProductResult; score: number }[] = [];
   for (const group of groups.values()) {
     group.sort(
       (a, b) =>
-        smartMatchScore(query, b.name) - smartMatchScore(query, a.name) ||
+        smartMatchScore(searchQuery, b.name) - smartMatchScore(searchQuery, a.name) ||
         a.price - b.price,
     );
     const representative = group[0];
+    // Exactly ONE lowest-priced listing per distinct store — never several
+    // offers from the same store in the target comparison.
     const bestPerStore = new Map<string, SearchResultItem>();
     for (const item of group) {
       const storeSlug = item.storeSlug || item.store;
@@ -550,21 +605,30 @@ export async function compareProductsForQuery(
       .map((item) => offerFromSearchItem(item, representative.id))
       .sort((a, b) => a.price - b.price);
     const detailQuery = buildSmartModelQuery(representative.name) || representative.name;
-    results.push(
-      summarizeCompareGroup(
+    scoredResults.push({
+      result: summarizeCompareGroup(
         productFromSearchItem(representative),
         offers,
         `/compare?q=${encodeURIComponent(detailQuery)}`,
       ),
-    );
+      // Prefer the group whose title is the closest match to the target, then
+      // the one carried by the most stores. This prevents a cheap accessory
+      // cluster from hijacking a target-device comparison.
+      score: smartMatchScore(searchQuery, representative.name),
+    });
   }
 
-  return results
+  const results = scoredResults
     .sort(
       (a, b) =>
-        a.lowestPrice - b.lowestPrice ||
-        b.providerCount - a.providerCount ||
-        a.product.name.localeCompare(b.product.name),
+        b.score - a.score ||
+        b.result.providerCount - a.result.providerCount ||
+        a.result.lowestPrice - b.result.lowestPrice ||
+        a.result.product.name.localeCompare(b.result.product.name),
     )
-    .slice(0, maxGroups);
+    .slice(0, maxGroups)
+    .map((entry) => entry.result);
+
+  writeCompareQueryCache(cacheKey, results);
+  return results;
 }

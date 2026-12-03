@@ -25,8 +25,9 @@ export default function ZorinoHomeTrendingDealCard({
   const tCommon = useTranslations("common");
   const { formatPrice } = useIntlPreferences();
   const compareQuery = buildSmartModelQuery(deal.name) || deal.name;
+  const compareProductId = deal.productId ?? String(deal.id);
   const compareHref = compareQuery
-    ? `/compare?q=${encodeURIComponent(compareQuery)}`
+    ? `/compare?q=${encodeURIComponent(compareQuery)}&productId=${encodeURIComponent(compareProductId)}`
     : "/deals";
   const hasDiscount = deal.discount > 0 && deal.originalPrice > deal.price;
 

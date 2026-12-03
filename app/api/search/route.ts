@@ -23,6 +23,35 @@ export const maxDuration = 60;
 
 const MAX_QUERY_LENGTH = 120;
 
+// Bounded in-memory LRU for repeated searches (typing back/forth, compare
+// revisits). Read-only: nothing is written back to the database.
+const SEARCH_API_CACHE_TTL_MS = 30_000;
+const SEARCH_API_CACHE_MAX_ENTRIES = 40;
+type SearchApiCacheEntry = { body: unknown; expiresAt: number };
+const searchApiCache = new Map<string, SearchApiCacheEntry>();
+
+function readSearchApiCache(key: string): unknown | null {
+  const cached = searchApiCache.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    searchApiCache.delete(key);
+    return null;
+  }
+  searchApiCache.delete(key);
+  searchApiCache.set(key, cached);
+  return cached.body;
+}
+
+function writeSearchApiCache(key: string, body: unknown): void {
+  searchApiCache.delete(key);
+  searchApiCache.set(key, { body, expiresAt: Date.now() + SEARCH_API_CACHE_TTL_MS });
+  while (searchApiCache.size > SEARCH_API_CACHE_MAX_ENTRIES) {
+    const oldest = searchApiCache.keys().next().value;
+    if (oldest === undefined) break;
+    searchApiCache.delete(oldest);
+  }
+}
+
 function searchJson(body: unknown): NextResponse {
   const response = NextResponse.json(body);
   response.headers.set("Cache-Control", "public, s-maxage=30, stale-while-revalidate=300");
@@ -55,6 +84,11 @@ export async function GET(req: NextRequest) {
 
   const country = detectCountryFromHeaders(req);
   const currencyCode = resolveCurrencyForRequest(req, country) as CurrencyCode;
+
+  const cacheKey = [trimmed.toLowerCase(), category, limit, country, currencyCode].join("|");
+  const cachedBody = readSearchApiCache(cacheKey);
+  if (cachedBody) return searchJson(cachedBody);
+
   const candidateLimit = Math.min(
     SEARCH_ENGINE_DEFAULTS.MAX_DISPLAY_LIMIT,
     Math.max(limit * 8, SEARCH_ENGINE_DEFAULTS.PAGE_SIZE),
@@ -121,7 +155,7 @@ export async function GET(req: NextRequest) {
     storeCounts[key] = (storeCounts[key] ?? 0) + 1;
   }
 
-  return searchJson({
+  const body = {
     products,
     total: category ? products.length : page.total,
     translated: wasTranslated ? searchQuery : null,
@@ -129,5 +163,7 @@ export async function GET(req: NextRequest) {
     hasMore: category ? false : page.hasMore,
     offset: 0,
     limit,
-  });
+  };
+  writeSearchApiCache(cacheKey, body);
+  return searchJson(body);
 }

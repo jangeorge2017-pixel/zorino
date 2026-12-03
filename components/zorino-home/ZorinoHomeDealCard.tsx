@@ -21,8 +21,9 @@ export default function ZorinoHomeDealCard({ deal }: { deal: TrendingDealCard })
   const dropped = deal.originalPrice > deal.price;
   const increased = deal.originalPrice < deal.price;
   const compareQuery = buildSmartModelQuery(deal.name) || deal.name;
+  const compareProductId = deal.productId ?? String(deal.id);
   const compareHref = compareQuery
-    ? `/compare?q=${encodeURIComponent(compareQuery)}`
+    ? `/compare?q=${encodeURIComponent(compareQuery)}&productId=${encodeURIComponent(compareProductId)}`
     : "/deals";
 
   return (

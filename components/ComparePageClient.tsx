@@ -16,11 +16,17 @@ import "@/components/compare/compare-page.css";
 
 type ComparePageClientProps = {
   products: CompareProductResult[];
+  /** Exact product/model the visitor asked to compare across stores. */
+  targetedQuery?: string | null;
 };
 
 type QuickFilter = "all" | "savings" | "lowest" | "multi_store";
 
-export default function ComparePageClient({ products }: ComparePageClientProps) {
+export default function ComparePageClient({
+  products,
+  targetedQuery = null,
+}: ComparePageClientProps) {
+  const isTargeted = Boolean(targetedQuery && targetedQuery.trim());
   const router = useRouter();
   const t = useTranslations("compare");
   const tCommon = useTranslations("common");
@@ -63,7 +69,9 @@ export default function ComparePageClient({ products }: ComparePageClientProps) 
       });
   }, [products, sortBy, quickFilter]);
 
-  const showCuratedSections = quickFilter === "all" && sortBy === "savings";
+  // A targeted query is already a single product compared across stores — never
+  // re-bucket it into generic "Best Savings" / "Lowest Prices" catalogue rails.
+  const showCuratedSections = !isTargeted && quickFilter === "all" && sortBy === "savings";
 
   return (
     <PageLayout>
@@ -119,7 +127,9 @@ export default function ComparePageClient({ products }: ComparePageClientProps) 
 
         <div className="zor-compare-page__results-bar">
           <p className="zor-compare-page__results-count">
-            {showCuratedSections ? (
+            {isTargeted && targetedQuery ? (
+              <>{t("showingComparisons", { count: filtered.length })} · &ldquo;{targetedQuery}&rdquo;</>
+            ) : showCuratedSections ? (
               <>{t("productsReadyToCompare", { count: stats.productCount })}</>
             ) : (
               <>{t("showingComparisons", { count: filtered.length })}</>

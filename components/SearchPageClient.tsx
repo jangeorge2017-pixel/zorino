@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "@/i18n/navigation";
 import { Search, Filter, Loader2 } from "lucide-react";
 import Button from "@/components/ui/Button";
@@ -92,6 +92,8 @@ export default function SearchPageClient({
   const [inStockOnly, setInStockOnly] = useState(false);
   const [sortBy, setSortBy] = useState(initialSortBy);
   const [isSearching, setIsSearching] = useState(false);
+  const searchRequestRef = useRef(0);
+  const lastAutoQueryRef = useRef(initialQuery.trim());
 
   const categoryOptions = [
     { value: "", label: t("allCategories") },
@@ -192,16 +194,6 @@ export default function SearchPageClient({
     }
   };
 
-  // Sanitize filter values - strip any garbage like "Issues"
-  const sanitizeFilter = (value: string): string => {
-    if (!value) return "";
-    // Rating should only be "", "2", "3", "4"
-    if (["", "2", "3", "4"].includes(value)) return value;
-    // If it contains "Issues" or non-numeric garbage, reset to empty
-    if (/[^0-9]/.test(value) || value.toLowerCase().includes("issue")) return "";
-    return value;
-  };
-
   // Sanitize rating onChange - prevent garbage like "65 Issues" from being set
   const handleRatingChange = (value: string) => {
     if (["", "2", "3", "4"].includes(value)) {
@@ -211,17 +203,17 @@ export default function SearchPageClient({
     }
   };
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const query = searchQuery.trim();
+  const runSearch = useCallback(async (rawQuery: string) => {
+    const query = rawQuery.trim();
     if (!query) return;
+    const requestId = ++searchRequestRef.current;
 
     // Reset and sanitize all filter state on new search
     setSelectedCategory("");
     setSelectedStore("");
     setMinPrice("");
     setMaxPrice("");
-    setRating(sanitizeFilter(rating));
+    setRating("");
     setInStockOnly(false);
 
     setIsSearching(true);
@@ -229,6 +221,7 @@ export default function SearchPageClient({
     try {
       const res = await fetch(`/api/products/search?q=${encodeURIComponent(query)}`);
       if (!res.ok) throw new Error("search-failed");
+      if (requestId !== searchRequestRef.current) return;
       const data = await res.json();
       const products = (data.products ?? data ?? []) as ProductSearchResult[];
       const mapped: SearchResultItem[] = products.map((p) => ({
@@ -253,11 +246,29 @@ export default function SearchPageClient({
       setReceivedCount(mapped.length);
       setPageHasMore([false]);
     } catch {
-      setLoadError(true);
+      if (requestId === searchRequestRef.current) setLoadError(true);
     } finally {
-      setIsSearching(false);
+      if (requestId === searchRequestRef.current) setIsSearching(false);
     }
+  }, []);
+
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    lastAutoQueryRef.current = searchQuery.trim();
+    void runSearch(searchQuery);
   };
+
+  // Debounce typing by 250ms so results update almost instantly without firing
+  // a request on every keystroke.
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || q === lastAutoQueryRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastAutoQueryRef.current = q;
+      void runSearch(q);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, runSearch]);
 
   return (
     <PageLayout>

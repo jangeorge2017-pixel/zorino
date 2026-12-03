@@ -7,6 +7,38 @@ import { createSupabaseAnonClient } from "@/lib/supabase/server";
 import type { ListingCondition } from "@/lib/search/types";
 
 const MAX_SEARCH_LIMIT = 60;
+
+// Bounded in-memory LRU for repeated searches. Read-only (no DB writes).
+const PRODUCT_SEARCH_CACHE_TTL_MS = 30_000;
+const PRODUCT_SEARCH_CACHE_MAX_ENTRIES = 40;
+type ProductSearchCacheEntry = { body: unknown; expiresAt: number };
+const productSearchCache = new Map<string, ProductSearchCacheEntry>();
+
+function readProductSearchCache(key: string): unknown | null {
+  const cached = productSearchCache.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    productSearchCache.delete(key);
+    return null;
+  }
+  productSearchCache.delete(key);
+  productSearchCache.set(key, cached);
+  return cached.body;
+}
+
+function writeProductSearchCache(key: string, body: unknown): void {
+  productSearchCache.delete(key);
+  productSearchCache.set(key, {
+    body,
+    expiresAt: Date.now() + PRODUCT_SEARCH_CACHE_TTL_MS,
+  });
+  while (productSearchCache.size > PRODUCT_SEARCH_CACHE_MAX_ENTRIES) {
+    const oldest = productSearchCache.keys().next().value;
+    if (oldest === undefined) break;
+    productSearchCache.delete(oldest);
+  }
+}
+
 const PRODUCT_SEARCH_SELECT =
   "id, product_name, product_slug, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, currency, country_code";
 
@@ -70,6 +102,10 @@ export async function GET(req: NextRequest) {
   const maxPriceParam = sanitizeFilterValue(url.searchParams.get("maxPrice") || "");
 
   const q = decodeURIComponent(rawQuery);
+  const cacheKey = [q.toLowerCase(), storeParam, minPriceParam, maxPriceParam].join("|");
+  const cached = readProductSearchCache(cacheKey);
+  if (cached) return NextResponse.json(cached);
+
   const { translatedQuery, isArabic, isFrancoArab } = await translateSearchQuery(q);
   const searchQuery = translatedQuery || q;
   const wasTranslated = isArabic || isFrancoArab;
@@ -124,6 +160,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    writeProductSearchCache(cacheKey, results);
     return NextResponse.json(results);
   } catch (error) {
     console.error("[api/products/search] Search failed:", error);

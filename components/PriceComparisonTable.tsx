@@ -211,8 +211,13 @@ export function ComparePricesButton({
   const compareQuery = productName?.trim()
     ? buildSmartModelQuery(productName) || productName.trim()
     : "";
-  const href = compareQuery
-    ? `/compare?q=${encodeURIComponent(compareQuery)}`
+  // Always carry the exact target identity so /compare can focus THAT product
+  // across stores instead of showing generic catalogue comparisons.
+  const compareParams = new URLSearchParams();
+  if (compareQuery) compareParams.set("q", compareQuery);
+  if (productId) compareParams.set("productId", productId);
+  const href = compareParams.toString()
+    ? `/compare?${compareParams.toString()}`
     : `/product/${encodeURIComponent(productId)}#compare-prices`;
 
   return (

@@ -17,14 +17,32 @@ export default function ZorinoHomeSearch({ popularSearches }: ZorinoHomeSearchPr
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState("");
 
-  const suggestions = popularSearches
+  const baseSuggestions = popularSearches
     .map((term) => term.trim())
     .filter(Boolean)
     // Keep dropdown scannable — long product titles belong on the search page.
     .filter((term) => term.length <= 48)
     .slice(0, 8);
 
+  // Filter locally as the visitor types so suggestions update instantly, while
+  // a 250ms debounced request warms the server search cache.
+  const typed = query.trim().toLowerCase();
+  const suggestions = typed
+    ? baseSuggestions.filter((term) => term.toLowerCase().includes(typed))
+    : baseSuggestions;
+
   const showDropdown = focused && suggestions.length > 0;
+
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2) return;
+    const timer = window.setTimeout(() => {
+      void fetch(`/api/search?q=${encodeURIComponent(term)}&limit=8`, {
+        headers: { accept: "application/json" },
+      }).catch(() => undefined);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   useEffect(() => {
     if (!showDropdown) return;

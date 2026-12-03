@@ -845,3 +845,132 @@ html[dir] .zor-nav .zor-nav__logo-lockup,
     background: #f1f5f9 !important;
   }
 }
+
+/* LIGHT MODE - calm, crisp header action pills + bottom nav legibility.
+   Scoped to light mode only; dark mode is untouched. */
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zh-nav__icon-btn,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .theme-toggle,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zor-intl__trigger,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-nav__icon-btn,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .theme-toggle,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-intl__trigger {
+  background: #ffffff !important;
+  border: 1px solid rgba(199, 210, 254, 0.9) !important;
+  color: #1e1b4b !important;
+  border-radius: 999px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zh-nav__icon-btn:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .theme-toggle:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zor-intl__trigger:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-nav__icon-btn:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .theme-toggle:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-intl__trigger:hover,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zh-nav__icon-btn:focus-visible,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .theme-toggle:focus-visible,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zor-intl__trigger:focus-visible {
+  background: #eef2ff !important;
+  border-color: rgba(165, 180, 252, 0.95) !important;
+  color: #312e81 !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zh-nav__icon-btn svg,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .theme-toggle svg,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zor-intl__trigger > svg,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-nav__icon-btn svg,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .theme-toggle svg,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-intl__trigger > svg {
+  color: currentColor !important;
+  stroke: currentColor !important;
+  stroke-width: 2.2 !important;
+  filter: none !important;
+}
+
+/* Uniform action-pill geometry: 28px, 32px from 640px up. */
+@media (max-width: 1024px) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zh-nav__icon-btn,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .theme-toggle,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zor-intl__trigger,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-nav__icon-btn,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .theme-toggle,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-intl__trigger {
+    width: 28px !important;
+    min-width: 28px !important;
+    max-width: 28px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    max-height: 28px !important;
+    padding: 0 !important;
+    flex: 0 0 auto !important;
+  }
+}
+
+@media (max-width: 1024px) and (min-width: 640px) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zh-nav__icon-btn,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .theme-toggle,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav .zor-intl__trigger,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-nav__icon-btn,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .theme-toggle,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zor-nav .zor-intl__trigger {
+    width: 32px !important;
+    min-width: 32px !important;
+    max-width: 32px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    max-height: 32px !important;
+  }
+}
+
+/* Mobile PORTRAIT: logo flush at the start edge, calm spacing before actions. */
+@media (max-width: 767px) and (orientation: portrait) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-nav__inner {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+}
+
+/* Mobile LANDSCAPE (640–1024px): keep Stores clear of the Search pill. */
+@media (min-width: 640px) and (max-width: 1024px) and (orientation: landscape) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__links {
+    gap: 8px !important;
+    margin-inline-end: 12px !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__link,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__link-text {
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    color: #0f172a !important;
+    white-space: nowrap !important;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1024px) and (orientation: landscape) {
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__links {
+    gap: 14px !important;
+  }
+
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__link,
+  :is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-nav__link-text {
+    font-size: 14px !important;
+  }
+}
+
+/* Bottom category icons + quick filter pill labels - crisp and legible. */
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-categories__icon-box svg {
+  stroke-width: 2.2 !important;
+  filter: none !important;
+}
+
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-categories__label,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page .zh-quick-nav__pill:not(.is-active) .zh-quick-nav__label,
+:is(html.light, html:not(.dark):not([data-theme="dark"]), [data-theme="light"]) .zh-page a.zh-quick-nav__pill:not(.is-active) .zh-quick-nav__label {
+  color: #0f172a !important;
+  font-weight: 700 !important;
+}

@@ -1368,7 +1368,7 @@ export async function getSyncedStoreResultsFromDatabase(
 
 const SEARCH_CANDIDATE_POOL_LIMIT = 60;
 const SEARCH_RESULT_CACHE_TTL_MS = 3 * 60_000;
-const SEARCH_RESULT_CACHE_MAX_ENTRIES = 30;
+const SEARCH_RESULT_CACHE_MAX_ENTRIES = 40;
 
 type SearchResultCacheEntry = {
   items: SearchResultItem[];
