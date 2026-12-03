@@ -275,9 +275,9 @@ export default function SearchPageClient({
       <PageHeader
         title={t("title")}
         subtitle={
-          initialQuery
+          searchQuery.trim()
             ? filteredResults.length > 0
-              ? `${t("subtitle")} "${initialQuery}"`
+              ? `${t("subtitle")} "${searchQuery.trim()}"`
               : t("noResults")
             : t("noResults")
         }
