@@ -274,6 +274,13 @@ function storeKeyForResult(item: SearchResultItem): string {
   return storeRoundRobinKey(item);
 }
 
+function broadSearchFallbackKeyword(...queries: ReadonlyArray<string | undefined>): string {
+  const tokens = [...new Set(
+    queries.flatMap((value) => value ? querySearchTokens(value) : []),
+  )];
+  return tokens.find((token) => /[a-z]/i.test(token)) ?? tokens[0] ?? "";
+}
+
 let categorySearchColumns: readonly string[] | null = null;
 
 async function categoryProductIdOrFilter(
@@ -1510,25 +1517,29 @@ async function loadSearchResultsFromDatabase(
     originalQuery,
     ...bilingualQueries,
   );
-  const orFilter = strictCandidateFilterForGroups(groups);
+  const orFilter = lightweight
+    ? buildCombinedSearchOrFilter(query, originalQuery, ...bilingualQueries)
+    : strictCandidateFilterForGroups(groups);
   if (!orFilter) return [];
 
   let candidateRows: LowestPriceRow[];
   if (lightweight) {
+    const queryDeadline = Date.now() + SEARCH_DATABASE_QUERY_TIMEOUT_MS;
+    const baseQuery = () =>
+      db(supabase)
+        .from("lowest_prices_today")
+        .select(SEARCH_STORE_ROW_COLUMNS)
+        .in("country_code", [...CATALOG_COUNTRIES])
+        .in("currency", currencyCodes);
+    const applyQueryDeadline = (request: ReturnType<typeof baseQuery>) =>
+      typeof request.abortSignal === "function"
+        ? request.abortSignal(
+            AbortSignal.timeout(Math.max(1, queryDeadline - Date.now())),
+          )
+        : request;
+
     try {
-      const query = withHttpsImageFilter(
-        db(supabase)
-          .from("lowest_prices_today")
-          .select(`${SEARCH_STORE_ROW_COLUMNS}, products(category_slug)`)
-          .or(orFilter)
-          .in("country_code", [...CATALOG_COUNTRIES])
-          .in("currency", currencyCodes)
-          .not("image_url", "is", null)
-          .neq("image_url", ""),
-      );
-      const boundedQuery = typeof query.abortSignal === "function"
-        ? query.abortSignal(AbortSignal.timeout(SEARCH_DATABASE_QUERY_TIMEOUT_MS))
-        : query;
+      const boundedQuery = applyQueryDeadline(baseQuery().or(orFilter));
       const { data, error } = await boundedQuery
         .order("discount_percent", { ascending: false })
         .order("product_name", { ascending: true })
@@ -1536,12 +1547,43 @@ async function loadSearchResultsFromDatabase(
         .limit(WEB_SEARCH_CANDIDATE_POOL_LIMIT);
       if (error) {
         console.error("[db] lightweight search query error:", error.code ?? error.message);
-        return [];
+        candidateRows = [];
+      } else {
+        candidateRows = (data ?? []) as unknown as LowestPriceRow[];
       }
-      candidateRows = (data ?? []) as unknown as LowestPriceRow[];
     } catch (error) {
       console.error("[db] lightweight search query failed:", error);
-      return [];
+      candidateRows = [];
+    }
+
+    if (candidateRows.length === 0) {
+      const fallbackKeyword = broadSearchFallbackKeyword(
+        ...bilingualQueries,
+        query,
+        originalQuery,
+      );
+      if (fallbackKeyword) {
+        try {
+          const fallbackPattern = `%${fallbackKeyword.replace(/[%_\\]/g, "\\$&")}%`;
+          const boundedQuery = applyQueryDeadline(
+            baseQuery().ilike("product_name", fallbackPattern),
+          );
+          const { data, error } = await boundedQuery
+            .order("discount_percent", { ascending: false })
+            .order("product_name", { ascending: true })
+            .order("id", { ascending: true })
+            .limit(WEB_SEARCH_CANDIDATE_POOL_LIMIT);
+          if (error) {
+            console.error("[db] lightweight search fallback error:", error.code ?? error.message);
+            candidateRows = [];
+          } else {
+            candidateRows = (data ?? []) as unknown as LowestPriceRow[];
+          }
+        } catch (error) {
+          console.error("[db] lightweight search fallback failed:", error);
+          candidateRows = [];
+        }
+      }
     }
   } else {
     const categoryIds = await categoryProductIdOrFilter(

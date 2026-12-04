@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   getSearchResultsFromDatabase,
@@ -17,7 +17,10 @@ const STORES = [
   { name: "eBay", provider: "ebay", url: "https://www.ebay.com/itm/123456789" },
 ] as const;
 
-function fakeSupabase() {
+function fakeSupabase(options: {
+  primaryEmpty?: boolean;
+  primaryError?: { code: string; message: string };
+} = {}) {
   const rows = STORES.flatMap((store) =>
     [0, 1].map((index) => {
       const englishTitle = store.provider !== "raneen" && store.provider !== "noon";
@@ -43,20 +46,32 @@ function fakeSupabase() {
       };
     }),
   );
+  rows.push({
+    ...rows[0]!,
+    id: "invalid-image",
+    product_id: "invalid-image",
+    image_url: "http://images.example.com/product.jpg",
+  });
   const selections: string[] = [];
   const filters: string[] = [];
+  const ilikeFilters: Array<{ column: string; pattern: string }> = [];
+  const imageFilters: string[] = [];
   const limits: number[] = [];
   let queryCount = 0;
   type FakeQuery = {
     select(columns: string): FakeQuery;
     or(value: string): FakeQuery;
+    ilike(column: string, pattern: string): FakeQuery;
     in(...args: unknown[]): FakeQuery;
-    not(...args: unknown[]): FakeQuery;
-    neq(...args: unknown[]): FakeQuery;
+    not(column: string, ...args: unknown[]): FakeQuery;
+    neq(column: string, ...args: unknown[]): FakeQuery;
     like(column: string, pattern: string): FakeQuery;
     abortSignal(signal: AbortSignal): FakeQuery;
     order(...args: unknown[]): FakeQuery;
-    limit(value: number): Promise<{ data: typeof rows; error: null }>;
+    limit(value: number): Promise<{
+      data: typeof rows | null;
+      error: { code: string; message: string } | null;
+    }>;
   };
   const client = {
     from(table: string) {
@@ -70,16 +85,23 @@ function fakeSupabase() {
           filters.push(value);
           return builder;
         },
+        ilike(column: string, pattern: string) {
+          ilikeFilters.push({ column, pattern });
+          return builder;
+        },
         in() {
           return builder;
         },
-        not() {
+        not(column: string) {
+          if (column === "image_url") imageFilters.push("not");
           return builder;
         },
-        neq() {
+        neq(column: string) {
+          if (column === "image_url") imageFilters.push("neq");
           return builder;
         },
-        like(_column: string, _pattern: string) {
+        like(column: string) {
+          if (column === "image_url") imageFilters.push("like");
           return builder;
         },
         abortSignal(_signal: AbortSignal) {
@@ -89,24 +111,39 @@ function fakeSupabase() {
           return builder;
         },
         limit(value: number) {
-          queryCount += 1;
+          const currentQuery = queryCount++;
           limits.push(value);
-          return Promise.resolve({ data: rows, error: null });
+          if (currentQuery === 0 && options.primaryError) {
+            return Promise.resolve({ data: null, error: options.primaryError });
+          }
+          return Promise.resolve({
+            data: currentQuery === 0 && options.primaryEmpty ? [] : rows,
+            error: null,
+          });
         },
       };
       return builder;
     },
   };
-  return { client, filters, limits, queryCount: () => queryCount, selections };
+  return {
+    client,
+    filters,
+    ilikeFilters,
+    imageFilters,
+    limits,
+    queryCount: () => queryCount,
+    selections,
+  };
 }
 
 afterEach(() => {
   setSupabaseAnonClientForTests(null);
   resetSearchResultCacheForTests();
+  vi.restoreAllMocks();
 });
 
 describe("single-query bilingual database search", () => {
-  it("queries once with Arabic and English terms and round-robins the store buckets", async () => {
+  it("uses a simple bilingual OR, validates images in memory, and round-robins stores", async () => {
     const fake = fakeSupabase();
     setSupabaseAnonClientForTests(() => fake.client as never);
 
@@ -125,10 +162,50 @@ describe("single-query bilingual database search", () => {
     expect(fake.filters).toHaveLength(1);
     expect(fake.filters[0]).toContain("%غساله%");
     expect(fake.filters[0]).toContain("%washing%");
+    expect(fake.filters[0]).not.toMatch(/\b(?:and|or)\(/i);
+    expect(fake.imageFilters).toEqual([]);
+    expect(fake.ilikeFilters).toEqual([]);
 
     const firstRound = results.slice(0, STORES.length).map((item) => item.store);
     expect(new Set(firstRound)).toEqual(new Set(STORES.map((store) => store.name)));
     expect(results).toHaveLength(STORES.length * 2);
+    expect(results.every((item) => item.imageSrc.startsWith("https://"))).toBe(true);
     expect(results.every((item) => item.category === "home")).toBe(true);
+  });
+
+  it("falls back to a broad English single-token lookup when the bilingual query is empty", async () => {
+    const fake = fakeSupabase({ primaryEmpty: true });
+    setSupabaseAnonClientForTests(() => fake.client as never);
+
+    const results = await getSearchResultsFromDatabase("غساله", 24, {
+      lightweight: true,
+    });
+
+    expect(fake.queryCount()).toBe(2);
+    expect(fake.limits).toEqual([80, 80]);
+    expect(fake.filters).toHaveLength(1);
+    expect(fake.ilikeFilters).toEqual([
+      { column: "product_name", pattern: "%washing%" },
+    ]);
+    expect(results.length).toBeGreaterThan(0);
+  });
+
+  it("logs a primary query error and attempts the broad fallback", async () => {
+    const fake = fakeSupabase({
+      primaryError: { code: "PGRST100", message: "Invalid filter syntax" },
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    setSupabaseAnonClientForTests(() => fake.client as never);
+
+    const results = await getSearchResultsFromDatabase("غساله", 24, {
+      lightweight: true,
+    });
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[db] lightweight search query error:",
+      "PGRST100",
+    );
+    expect(fake.queryCount()).toBe(2);
+    expect(results.length).toBeGreaterThan(0);
   });
 });
