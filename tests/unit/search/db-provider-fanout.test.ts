@@ -42,7 +42,6 @@ function fakeSupabase(options: {
         external_url: null,
         country_code: "US",
         currency: "USD",
-        products: { category_slug: "home" },
       };
     }),
   );
@@ -58,23 +57,24 @@ function fakeSupabase(options: {
   const imageFilters: string[] = [];
   const limits: number[] = [];
   let queryCount = 0;
-  type FakeQuery = {
-    select(columns: string): FakeQuery;
-    or(value: string): FakeQuery;
-    ilike(column: string, pattern: string): FakeQuery;
-    in(...args: unknown[]): FakeQuery;
-    not(column: string, ...args: unknown[]): FakeQuery;
-    neq(column: string, ...args: unknown[]): FakeQuery;
-    like(column: string, pattern: string): FakeQuery;
-    abortSignal(signal: AbortSignal): FakeQuery;
-    order(...args: unknown[]): FakeQuery;
-    limit(value: number): Promise<{
-      data: typeof rows | null;
-      error: { code: string; message: string } | null;
-    }>;
-  };
   const client = {
     from(table: string) {
+      if (table === "products") {
+        return {
+          select(columns: string) {
+            selections.push(columns);
+            return {
+              in(_column: string, ids: string[]) {
+                return Promise.resolve({
+                  data: ids.map((id) => ({ id, category_slug: "home" })),
+                  error: null,
+                });
+              },
+            };
+          },
+        };
+      }
+
       expect(table).toBe("lowest_prices_today");
       const builder: FakeQuery = {
         select(columns: string) {
@@ -125,6 +125,21 @@ function fakeSupabase(options: {
       return builder;
     },
   };
+  type FakeQuery = {
+    select(columns: string): FakeQuery;
+    or(value: string): FakeQuery;
+    ilike(column: string, pattern: string): FakeQuery;
+    in(...args: unknown[]): FakeQuery;
+    not(column: string, ...args: unknown[]): FakeQuery;
+    neq(column: string, ...args: unknown[]): FakeQuery;
+    like(column: string, pattern: string): FakeQuery;
+    abortSignal(signal: AbortSignal): FakeQuery;
+    order(...args: unknown[]): FakeQuery;
+    limit(value: number): Promise<{
+      data: typeof rows | null;
+      error: { code: string; message: string } | null;
+    }>;
+  };
   return {
     client,
     filters,
@@ -142,7 +157,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("single-query bilingual database search", () => {
+describe("bilingual database search", () => {
   it("uses a simple bilingual OR, validates images in memory, and round-robins stores", async () => {
     const fake = fakeSupabase();
     setSupabaseAnonClientForTests(() => fake.client as never);
@@ -155,10 +170,11 @@ describe("single-query bilingual database search", () => {
 
     expect(fake.queryCount()).toBe(1);
     expect(fake.limits).toEqual([80]);
-    expect(fake.selections).toHaveLength(1);
+    expect(fake.selections).toHaveLength(2);
     expect(fake.selections[0]).toContain("product_name");
     expect(fake.selections[0]).toContain("image_url");
-    expect(fake.selections[0]).toContain("products(category_slug)");
+    expect(fake.selections[0]).not.toContain("products(category_slug)");
+    expect(fake.selections[1]).toBe("id, category_slug");
     expect(fake.filters).toHaveLength(1);
     expect(fake.filters[0]).toContain("%غساله%");
     expect(fake.filters[0]).toContain("%washing%");

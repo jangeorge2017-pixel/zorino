@@ -129,7 +129,7 @@ function passesStrictTitle(name: string, intent: StrictIntent | null): boolean {
 
 const STRICT_TIER1_MIN_RESULTS = 12;
 const SEARCH_STORE_ROW_COLUMNS =
-  "id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency, products(category_slug)";
+  "id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency";
 
 const BRAND_FAMILIES: ReadonlyArray<{
   family: string;
@@ -383,10 +383,6 @@ type LowestPriceRow = {
   country_code: string;
   currency: string;
   category_slug?: string | null;
-  products?:
-    | { category_slug?: string | null }
-    | Array<{ category_slug?: string | null }>
-    | null;
 };
 
 /** Infer a useful category from the product name when the DB stores "general". */
@@ -1398,6 +1394,7 @@ export async function getSyncedStoreResultsFromDatabase(
 const SEARCH_CANDIDATE_POOL_LIMIT_PER_STORE = 6;
 const WEB_SEARCH_CANDIDATE_POOL_LIMIT = 80;
 const SEARCH_DATABASE_QUERY_TIMEOUT_MS = 2_000;
+const WEB_SEARCH_CATEGORY_QUERY_TIMEOUT_MS = 300;
 const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60_000;
 const SEARCH_RESULT_CACHE_MAX_ENTRIES = 50;
 const WEB_SEARCH_RESULT_CACHE_TTL_MS = 3 * 60_000;
@@ -1624,9 +1621,34 @@ async function loadSearchResultsFromDatabase(
   const rows = selectStrictTierRows(usableRows, groups);
   if (rows.length === 0) return [];
 
+  const productIds = rows.map((row) => row.product_id);
   let categoryMap = new Map<string, string | null>();
-  if (!lightweight) {
-    const productIds = rows.map((row) => row.product_id);
+  if (lightweight) {
+    try {
+      const categoryQuery = db(supabase)
+        .from("products")
+        .select("id, category_slug")
+        .in("id", productIds);
+      const boundedCategoryQuery = typeof categoryQuery.abortSignal === "function"
+        ? categoryQuery.abortSignal(
+            AbortSignal.timeout(WEB_SEARCH_CATEGORY_QUERY_TIMEOUT_MS),
+          )
+        : categoryQuery;
+      const { data: productRows, error } = await boundedCategoryQuery;
+      if (error) {
+        console.error("[db] lightweight search category lookup error:", error.code ?? error.message);
+      } else {
+        categoryMap = new Map(
+          (productRows ?? []).map((product: { id: string; category_slug: string | null }) => [
+            product.id,
+            product.category_slug,
+          ]),
+        );
+      }
+    } catch (error) {
+      console.error("[db] lightweight search category lookup failed:", error);
+    }
+  } else {
     const { data: productRows } = await db(supabase)
       .from("products")
       .select("id, category_slug")
@@ -1640,12 +1662,9 @@ async function loadSearchResultsFromDatabase(
   }
 
   const results = rows.map((row) => {
-    const relatedProduct = Array.isArray(row.products) ? row.products[0] : row.products;
     return rowToSearchResultItem({
       ...row,
-      category_slug: lightweight
-        ? relatedProduct?.category_slug ?? row.category_slug
-        : categoryMap.get(row.product_id) ?? null,
+      category_slug: categoryMap.get(row.product_id) ?? row.category_slug ?? null,
     });
   });
 
