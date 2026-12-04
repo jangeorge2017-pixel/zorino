@@ -38,6 +38,10 @@ import {
   strictQueryTokenGroups,
   type StrictTokenGroup,
 } from "@/lib/integration/word-match-filter";
+import {
+  getBilingualSearchQueries,
+  normalizeArabicSearch,
+} from "@/lib/search/arabic-search-dictionary";
 import { balanceFlatMarketplaceList } from "@/lib/search/marketplace-balance";
 import {
   cleanSearchableText,
@@ -538,6 +542,8 @@ export async function getRealMerchantNames(supabase?: SupabaseDb): Promise<strin
  * meaningful (the real table has no merchants in scope).
  */
 async function loadRealMerchantNames(client: SupabaseDb): Promise<string[]> {
+  if (typeof client.rpc !== "function") return [];
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (client as any).rpc("real_merchant_names", {
     p_countries: [...CATALOG_COUNTRIES],
@@ -1366,7 +1372,7 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
-const SEARCH_CANDIDATE_POOL_LIMIT_PER_PROVIDER = 24;
+const SEARCH_CANDIDATE_POOL_LIMIT_PER_STORE = 6;
 const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60_000;
 const SEARCH_RESULT_CACHE_MAX_ENTRIES = 50;
 
@@ -1402,24 +1408,25 @@ export function resetSearchResultCacheForTests(): void {
 async function loadSearchCandidatePool(
   supabase: SupabaseDb,
   combinedOrFilter: string,
-  providerId: string,
+  partition: { column: "store_name" | "provider"; value: string },
 ): Promise<LowestPriceRow[]> {
   try {
-    const { data, error } = await withHttpsImageFilter(
+    let query = withHttpsImageFilter(
       db(supabase)
         .from("lowest_prices_today")
         .select(SEARCH_STORE_ROW_COLUMNS)
         .or(combinedOrFilter)
-        .eq("provider", providerId)
         .in("country_code", [...CATALOG_COUNTRIES])
         .in("currency", currencyCodes)
         .not("image_url", "is", null)
         .neq("image_url", ""),
-    )
+    );
+    query = query.eq(partition.column, partition.value);
+    const { data, error } = await query
       .order("discount_percent", { ascending: false })
       .order("product_name", { ascending: true })
       .order("id", { ascending: true })
-      .limit(SEARCH_CANDIDATE_POOL_LIMIT_PER_PROVIDER);
+      .limit(SEARCH_CANDIDATE_POOL_LIMIT_PER_STORE);
     if (error || !data?.length) return [];
     return data as unknown as LowestPriceRow[];
   } catch {
@@ -1459,19 +1466,38 @@ async function loadSearchResultsFromDatabase(
   // When useFuzzyMatch is true (for Arabic-translated queries), use ILIKE
   // substring matching for maximum recall.
   const strictIntent = analyzeStrictIntent(query, originalQuery);
-  const groups = strictTitleTokenGroups(query, originalQuery);
+  const bilingualQueries = [
+    ...new Set(
+      getBilingualSearchQueries(query, originalQuery ?? "")
+        .map(normalizeArabicSearch)
+        .filter(Boolean),
+    ),
+  ];
+  const groups = strictTitleTokenGroups(
+    query,
+    originalQuery,
+    ...bilingualQueries,
+  );
   const orFilter = strictCandidateFilterForGroups(groups);
-  const categoryIds = await categoryProductIdOrFilter(supabase, [query, originalQuery], limit);
+  const categoryIds = await categoryProductIdOrFilter(
+    supabase,
+    [query, originalQuery, ...bilingualQueries],
+    limit,
+  );
   const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
 
   if (!combinedOrFilter) return [];
 
-  const providerRows = await Promise.all(
-    REAL_CATALOG_PROVIDERS.map((providerId) =>
-      loadSearchCandidatePool(supabase, combinedOrFilter, providerId),
+  const storeNames = await getRealMerchantNames(supabase);
+  const partitions = storeNames.length > 0
+    ? storeNames.map((value) => ({ column: "store_name" as const, value }))
+    : REAL_CATALOG_PROVIDERS.map((value) => ({ column: "provider" as const, value }));
+  const storeRows = await Promise.all(
+    partitions.map((partition) =>
+      loadSearchCandidatePool(supabase, combinedOrFilter, partition),
     ),
   );
-  const candidateRows = providerRows.flat();
+  const candidateRows = storeRows.flat();
   if (candidateRows.length === 0) return [];
 
   const seenStoreProducts = new Set<string>();
@@ -1509,7 +1535,7 @@ async function loadSearchResultsFromDatabase(
 
   sortByCombinedRelevance(results, query, originalQuery);
 
-  // One-by-one round robin after bounded, parallel provider-scoped reads.
+  // One-by-one round robin after bounded, parallel store-scoped reads.
   const balanced = balanceFlatMarketplaceList(
     results,
     storeKeyForResult,
