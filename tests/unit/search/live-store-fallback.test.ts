@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SearchResultItem } from "@/lib/data/homepage";
 import {
   countDistinctStores,
+  getMissingLiveFallbackProviders,
   mergeFallbackSearchItems,
   qualifyFallbackItems,
 } from "@/lib/search/live-store-fallback";
@@ -43,6 +44,17 @@ describe("live multi-store fallback helpers", () => {
         item("btech", "B.TECH", "Washing Machine 9kg", "https://btech.com/en/p/a"),
       ]),
     ).toBe(2);
+  });
+
+  it("only requests live providers not already represented by DB stores", () => {
+    const missing = getMissingLiveFallbackProviders([
+      item("raneen", "Raneen", "Washing Machine", "https://www.raneen.com/en/a"),
+      item("btech", "B.TECH", "Washing Machine", "https://btech.com/en/p/a"),
+    ]);
+
+    expect(missing).not.toContain("raneen");
+    expect(missing).not.toContain("btech");
+    expect(missing).toContain("ebay");
   });
 
   it("qualifies only genuine product matches and drops accessories", () => {

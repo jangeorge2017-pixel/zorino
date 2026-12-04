@@ -10,6 +10,8 @@ import {
 } from "@/lib/integration/provider-context";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
 import { getSearchConnector } from "@/lib/search/connectors/registry";
+import { getBilingualSearchQueries } from "@/lib/search/arabic-search-dictionary";
+import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
 import { smartMatchScore } from "@/lib/search/model-matcher";
 import {
   buildFingerprintQuery,
@@ -25,8 +27,8 @@ import {
   toProductCard,
 } from "@/lib/search/types";
 
-export const LIVE_MULTI_STORE_MIN_STORES = 4;
-export const LIVE_PROVIDER_TIMEOUT_MS = 4_500;
+export const LIVE_MULTI_STORE_MIN_STORES = 5;
+export const LIVE_PROVIDER_TIMEOUT_MS = 6_000;
 
 export const LIVE_FALLBACK_PROVIDER_IDS: readonly SearchProviderId[] = [
   "amazon-eg",
@@ -95,6 +97,17 @@ export function countDistinctStores(items: readonly StoreKeyedItem[]): number {
     if (key && key !== "unknown|unknown") stores.add(key);
   }
   return stores.size;
+}
+
+export function getMissingLiveFallbackProviders(
+  items: readonly StoreKeyedItem[],
+): SearchProviderId[] {
+  const represented = new Set<string>();
+  for (const item of items) {
+    represented.add(resolveMarketplaceId(item.storeSlug));
+    represented.add(resolveMarketplaceId(item.store));
+  }
+  return LIVE_FALLBACK_PROVIDER_IDS.filter((providerId) => !represented.has(providerId));
 }
 
 function dedupeKey(storeSlug: string, name: string, price: number): string {
@@ -354,28 +367,39 @@ export function persistLiveFallbackListings(raws: readonly RawProviderListing[])
 
 export async function fetchLiveMultiStoreFallback(
   query: string,
-  options?: { originalQuery?: string; maxItems?: number },
+  options?: {
+    originalQuery?: string;
+    maxItems?: number;
+    providerIds?: readonly SearchProviderId[];
+  },
 ): Promise<LiveFallbackResult> {
   const fallbackQuery = normalizeFallbackQuery(query);
   if (!fallbackQuery) return { items: [], listings: [], providers: [] };
 
-  const tasks = LIVE_FALLBACK_PROVIDER_IDS.map(async (providerId) => {
+  const originalFallbackQuery = options?.originalQuery
+    ? normalizeFallbackQuery(options.originalQuery)
+    : "";
+  const queries = getBilingualSearchQueries(fallbackQuery, originalFallbackQuery);
+  const providers = options?.providerIds ?? LIVE_FALLBACK_PROVIDER_IDS;
+  const tasks = providers.flatMap((providerId) => {
     const connector = getSearchConnector(providerId);
-    if (!connector) return [] as RawProviderListing[];
-    try {
-      return await withTimeout(
-        connector.search(fallbackQuery, {
-          pageSize: 24,
-          maxPages: 1,
-          minFetch: 0,
-          targetFetch: FALLBACK_PER_PROVIDER_LIMIT,
-        }),
-        LIVE_PROVIDER_TIMEOUT_MS,
-        [] as RawProviderListing[],
-      );
-    } catch {
-      return [] as RawProviderListing[];
-    }
+    if (!connector) return [];
+    return queries.map(async (searchQuery) => {
+      try {
+        return await withTimeout(
+          connector.search(searchQuery, {
+            pageSize: 24,
+            maxPages: 1,
+            minFetch: 0,
+            targetFetch: FALLBACK_PER_PROVIDER_LIMIT,
+          }),
+          LIVE_PROVIDER_TIMEOUT_MS,
+          [] as RawProviderListing[],
+        );
+      } catch {
+        return [] as RawProviderListing[];
+      }
+    });
   });
 
   const settled = await Promise.allSettled(tasks);

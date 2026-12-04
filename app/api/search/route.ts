@@ -21,6 +21,7 @@ import {
 import {
   countDistinctStores,
   fetchLiveMultiStoreFallback,
+  getMissingLiveFallbackProviders,
   LIVE_MULTI_STORE_MIN_STORES,
   mergeFallbackSearchItems,
 } from "@/lib/search/live-store-fallback";
@@ -114,12 +115,14 @@ export async function GET(req: NextRequest) {
 
   let mergedItems = categoryItems;
   let addedFallbackItems = 0;
-  if (countDistinctStores(mergedItems) < LIVE_MULTI_STORE_MIN_STORES) {
+  if (category && countDistinctStores(mergedItems) < LIVE_MULTI_STORE_MIN_STORES) {
     const fallback = await fetchLiveMultiStoreFallback(searchQuery, {
-      originalQuery: searchQuery,
+      originalQuery: trimmed,
+      providerIds: getMissingLiveFallbackProviders(mergedItems),
     });
-    if (fallback.items.length > 0) {
-      mergedItems = mergeFallbackSearchItems(mergedItems, fallback.items);
+    const fallbackItems = filterProductsForCategory(fallback.items, category);
+    if (fallbackItems.length > 0) {
+      mergedItems = mergeFallbackSearchItems(mergedItems, fallbackItems);
       addedFallbackItems = Math.max(0, mergedItems.length - categoryItems.length);
       console.log(
         `[api/search] live multi-store fallback providers=[${fallback.providers.join(",")}] items=${fallback.items.length} query="${searchQuery}"`,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   expandArabicSearchQuery,
+  getBilingualSearchQueries,
   getArabicSearchExpansionSync,
   normalizeArabicSearch,
 } from "@/lib/search/arabic-search-dictionary";
@@ -19,6 +20,12 @@ describe("universal Arabic search expansion", () => {
     expect(getArabicSearchExpansionSync("بوتجاز").english).toContain("cooker");
     expect(getArabicSearchExpansionSync("اسكرينه").english).toContain("screen protector");
     expect(getArabicSearchExpansionSync("سماعات").english).toContain("headphones");
+  });
+
+  it("generates English and Arabic alternatives while preserving model tokens", () => {
+    expect(getBilingualSearchQueries("Washing Machine 9kg")).toContain("غساله 9kg");
+    expect(getBilingualSearchQueries("iPhone 15 Pro")).toContain("ايفون 15 pro");
+    expect(getBilingualSearchQueries("ثلاجة")).toContain("ثلاجه");
   });
 
   it("adds dictionary tokens to the indexed product-name filter", () => {

@@ -157,6 +157,49 @@ for (const [key, values] of Object.entries(DICTIONARY_SOURCE)) {
   ]);
 }
 
+const ENGLISH_TO_ARABIC = new Map<string, string>();
+const ARABIC_TO_ENGLISH = new Map<string, string>();
+for (const [arabic, englishValues] of DICTIONARY) {
+  if (!ARABIC_TO_ENGLISH.has(arabic)) {
+    ARABIC_TO_ENGLISH.set(arabic, englishValues[0] ?? arabic);
+  }
+  for (const english of englishValues) {
+    if (!ENGLISH_TO_ARABIC.has(english)) ENGLISH_TO_ARABIC.set(english, arabic);
+  }
+}
+
+function replaceKnownPhrases(
+  query: string,
+  dictionary: ReadonlyMap<string, string>,
+): string {
+  let result = query;
+  const phrases = [...dictionary.keys()].sort((a, b) => b.length - a.length);
+  for (const phrase of phrases) {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+    result = result.replace(
+      new RegExp(`(^|[^\\p{L}\\p{N}])(${escaped})(?=$|[^\\p{L}\\p{N}])`, "giu"),
+      (_match, prefix: string) => `${prefix}${dictionary.get(phrase)}`,
+    );
+  }
+  return result.replace(/\s+/g, " ").trim();
+}
+
+/** Return the original search plus a normalized equivalent in the other language when known. */
+export function getBilingualSearchQueries(...queries: readonly string[]): string[] {
+  const results = new Set<string>();
+  for (const query of queries) {
+    const normalized = normalizeArabicSearch(query).toLowerCase();
+    if (!normalized) continue;
+    results.add(normalized);
+    const dictionary = ARABIC_RE.test(normalized)
+      ? ARABIC_TO_ENGLISH
+      : ENGLISH_TO_ARABIC;
+    const alternative = replaceKnownPhrases(normalized, dictionary);
+    if (alternative !== normalized) results.add(alternative);
+  }
+  return [...results].slice(0, 4);
+}
+
 const DYNAMIC_CACHE = new Map<string, { values: string[]; expiresAt: number }>();
 
 function isArabicToken(token: string): boolean {

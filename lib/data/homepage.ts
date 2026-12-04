@@ -27,6 +27,7 @@ import { formatCurrency as formatCurrencyValue } from "@/lib/international/forma
 import {
   countDistinctStores,
   fetchLiveMultiStoreFallback,
+  getMissingLiveFallbackProviders,
   LIVE_MULTI_STORE_MIN_STORES,
   mergeFallbackSearchItems,
 } from "@/lib/search/live-store-fallback";
@@ -431,6 +432,7 @@ export async function getSearchResultsPage(
   if (offset === 0 && countDistinctStores(page.items) < LIVE_MULTI_STORE_MIN_STORES) {
     const fallback = await fetchLiveMultiStoreFallback(searchQuery, {
       originalQuery: originalQuery || translatedOriginal || query.trim(),
+      providerIds: getMissingLiveFallbackProviders(page.items),
     });
     if (fallback.items.length > 0) {
       const items = mergeFallbackSearchItems(page.items, fallback.items);

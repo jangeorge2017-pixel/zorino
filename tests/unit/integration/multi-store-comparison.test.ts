@@ -25,6 +25,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ScoredCandidate,
+  buildCompareSearchTiers,
   scoreCompareCandidate,
   selectCompareExtras,
   sharedCoreTokens,
@@ -58,6 +59,21 @@ const VALID_ALIEXPRESS = "https://www.aliexpress.com/item/3256801234567890.html"
 const VALID_EBAY = "https://www.ebay.com/itm/325680123456";
 const validStoreIds = new Set(["aliexpress"]);
 const noKnownOffers = new Set<string>();
+
+describe("buildCompareSearchTiers", () => {
+  it("falls back from a model query to brand-plus-type and then the bilingual core type", () => {
+    expect(
+      buildCompareSearchTiers(
+        "Fresh FWM-800 Washing Machine 8kg",
+        "Fresh FWM-800 Washing Machine 8kg",
+      ).map(({ tier, query }) => [tier, query]),
+    ).toEqual([
+      [1, "fresh fwm 800 washing machine 8kg"],
+      [2, "fresh washing machine 8kg"],
+      [3, "washing machine"],
+    ]);
+  });
+});
 
 describe("sharedCoreTokens", () => {
   it("counts meaningful shared brand/model tokens only", () => {

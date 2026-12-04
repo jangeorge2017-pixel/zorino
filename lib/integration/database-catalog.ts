@@ -1366,7 +1366,7 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
-const SEARCH_CANDIDATE_POOL_LIMIT = 80;
+const SEARCH_CANDIDATE_POOL_LIMIT_PER_PROVIDER = 24;
 const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60_000;
 const SEARCH_RESULT_CACHE_MAX_ENTRIES = 50;
 
@@ -1402,6 +1402,7 @@ export function resetSearchResultCacheForTests(): void {
 async function loadSearchCandidatePool(
   supabase: SupabaseDb,
   combinedOrFilter: string,
+  providerId: string,
 ): Promise<LowestPriceRow[]> {
   try {
     const { data, error } = await withHttpsImageFilter(
@@ -1409,6 +1410,7 @@ async function loadSearchCandidatePool(
         .from("lowest_prices_today")
         .select(SEARCH_STORE_ROW_COLUMNS)
         .or(combinedOrFilter)
+        .eq("provider", providerId)
         .in("country_code", [...CATALOG_COUNTRIES])
         .in("currency", currencyCodes)
         .not("image_url", "is", null)
@@ -1417,7 +1419,7 @@ async function loadSearchCandidatePool(
       .order("discount_percent", { ascending: false })
       .order("product_name", { ascending: true })
       .order("id", { ascending: true })
-      .limit(SEARCH_CANDIDATE_POOL_LIMIT);
+      .limit(SEARCH_CANDIDATE_POOL_LIMIT_PER_PROVIDER);
     if (error || !data?.length) return [];
     return data as unknown as LowestPriceRow[];
   } catch {
@@ -1464,16 +1466,26 @@ async function loadSearchResultsFromDatabase(
 
   if (!combinedOrFilter) return [];
 
-  const candidateRows = await loadSearchCandidatePool(supabase, combinedOrFilter);
+  const providerRows = await Promise.all(
+    REAL_CATALOG_PROVIDERS.map((providerId) =>
+      loadSearchCandidatePool(supabase, combinedOrFilter, providerId),
+    ),
+  );
+  const candidateRows = providerRows.flat();
   if (candidateRows.length === 0) return [];
 
-  const seenProductIds = new Set<string>();
+  const seenStoreProducts = new Set<string>();
   const usableRows = candidateRows.filter((row) => {
     if (!row.product_name || !row.image_url) return false;
     if (!isUsableRemoteProductImageUrl(row.image_url)) return false;
     if (!hasUsableRowDestination(row)) return false;
-    if (seenProductIds.has(row.product_id)) return false;
-    seenProductIds.add(row.product_id);
+    const storeProductKey = [
+      resolveMarketplaceId(row.provider ?? row.store_name),
+      normalizeText(row.store_name),
+      row.product_id,
+    ].join("|");
+    if (seenStoreProducts.has(storeProductKey)) return false;
+    seenStoreProducts.add(storeProductKey);
     return passesStrictTitle(row.product_name, strictIntent);
   });
   const rows = selectStrictTierRows(usableRows, groups);
@@ -1497,9 +1509,7 @@ async function loadSearchResultsFromDatabase(
 
   sortByCombinedRelevance(results, query, originalQuery);
 
-  // One-by-one in-memory round robin by store (max 1 consecutive pick from the
-  // same store while peers still have stock) over the single lightweight
-  // candidate pool - no per-store DB round trips.
+  // One-by-one round robin after bounded, parallel provider-scoped reads.
   const balanced = balanceFlatMarketplaceList(
     results,
     storeKeyForResult,
