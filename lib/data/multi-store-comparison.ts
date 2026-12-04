@@ -17,6 +17,12 @@ import {
   fingerprintGroupKeyForTarget,
   matchProductFingerprint,
 } from "@/lib/search/product-fingerprint";
+import {
+  countDistinctStores,
+  fetchLiveMultiStoreFallback,
+  LIVE_MULTI_STORE_MIN_STORES,
+  qualifyFallbackItems,
+} from "@/lib/search/live-store-fallback";
 
 /**
  * Multi-store comparison enrichment.
@@ -612,6 +618,61 @@ export async function compareProductsForQuery(
   const searchQuery = translation.translatedQuery || target;
 
   const candidates = await collectMatchingListingsAcrossStores(searchQuery, 80);
+
+  const targetFingerprint = extractProductFingerprint(searchQuery);
+  const useFingerprintGroups = Boolean(
+    targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
+  );
+  const candidateGroupKey = (item: SearchResultItem): string | null => {
+    if (useFingerprintGroups) {
+      const fingerprint = extractProductFingerprint(item.name);
+      if (matchProductFingerprint(targetFingerprint, fingerprint).tier === 0) return null;
+      return fingerprintGroupKeyForTarget(targetFingerprint, fingerprint);
+    }
+    return clusterSignature(item.name).key || normalizeText(item.name);
+  };
+  const groupedStoreCounts = (): Map<string, Set<string>> => {
+    const groups = new Map<string, Set<string>>();
+    for (const item of candidates) {
+      const key = candidateGroupKey(item);
+      if (!key) continue;
+      const stores = groups.get(key) ?? new Set<string>();
+      stores.add(item.storeSlug || item.store);
+      groups.set(key, stores);
+    }
+    return groups;
+  };
+  const needsLiveFallback =
+    candidates.length === 0 ||
+    countDistinctStores(candidates) < LIVE_MULTI_STORE_MIN_STORES ||
+    [...groupedStoreCounts().values()].some(
+      (stores) => stores.size < LIVE_MULTI_STORE_MIN_STORES,
+    );
+
+  if (needsLiveFallback) {
+    const fallback = await fetchLiveMultiStoreFallback(searchQuery, {
+      originalQuery: searchQuery,
+    });
+    const seen = new Set(
+      candidates.map(
+        (item) => `${item.storeSlug || item.store}|${normalizeText(item.name)}`,
+      ),
+    );
+    let added = 0;
+    for (const item of qualifyFallbackItems(searchQuery, fallback.items)) {
+      const key = `${item.storeSlug || item.store}|${normalizeText(item.name)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push(item);
+      added += 1;
+    }
+    if (added > 0) {
+      console.log(
+        `[api/compare] live multi-store fallback providers=[${fallback.providers.join(",")}] items=${added} query="${searchQuery}"`,
+      );
+    }
+  }
+
   if (candidates.length === 0) return [];
   if (candidates.length === 1) {
     const detailHref = `/compare?q=${encodeURIComponent(target)}`;
@@ -624,10 +685,6 @@ export async function compareProductsForQuery(
     return single;
   }
 
-  const targetFingerprint = extractProductFingerprint(searchQuery);
-  const useFingerprintGroups = Boolean(
-    targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
-  );
   const fingerprintRank = (item: SearchResultItem) =>
     matchProductFingerprint(
       targetFingerprint,
@@ -636,16 +693,8 @@ export async function compareProductsForQuery(
 
   const groups = new Map<string, SearchResultItem[]>();
   for (const item of candidates) {
-    let key: string;
-    if (useFingerprintGroups) {
-      const fingerprint = extractProductFingerprint(item.name);
-      const match = matchProductFingerprint(targetFingerprint, fingerprint);
-      if (match.tier === 0) continue;
-      key = fingerprintGroupKeyForTarget(targetFingerprint, fingerprint);
-    } else {
-      const signature = clusterSignature(item.name);
-      key = signature.key || normalizeText(item.name);
-    }
+    const key = candidateGroupKey(item);
+    if (!key) continue;
     const group = groups.get(key);
     if (group) group.push(item);
     else groups.set(key, [item]);

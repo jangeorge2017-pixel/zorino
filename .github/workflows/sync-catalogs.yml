@@ -151,7 +151,7 @@ jobs:
           SYNC_BUDGET_MS: ${{ vars.SYNC_BUDGET_MS || '3000000' }}
           SYNC_GLOBAL_TIMEOUT_MS: ${{ vars.SYNC_GLOBAL_TIMEOUT_MS || '600000' }}
           SYNC_STORE_MAX_PRODUCTS: ${{ vars.SYNC_STORE_MAX_PRODUCTS || '3000' }}
-          SYNC_STORE_QUERIES: "${{ vars.SYNC_STORE_QUERIES || 'Refrigerator,Cooker,Gas Cooker,Washing Machine,Microwave,Air Fryer,Air Conditioner,Vacuum Cleaner,Blender,Clothes Iron,Perfume,Smart TV,iPhone,Samsung Galaxy S24,Laptop,Headphones,Wireless Earbuds,iPhone Case,Samsung Note Case,Screen Protector,Charger,Smart Watch,Power Bank,Backpack,Sneakers,Coffee Machine,Water Heater,Electric Kettle,Kitchen Organizer,Gaming Console,Camera,Tablet,Portable Speaker,LED Strip Lights,Car Phone Holder,Portable Blender' }}"
+          SYNC_STORE_QUERIES: "${{ vars.SYNC_STORE_QUERIES || 'Washing Machine,Refrigerator,Microwave,TV,Smart TV,Air Conditioner,Laptop,Smartphone,iPhone,Samsung Galaxy S24,Headphones,Air Fryer,Cooker,Gas Cooker,Vacuum Cleaner,Blender,Clothes Iron,Perfume,Wireless Earbuds,iPhone Case,Samsung Note Case,Screen Protector,Charger,Smart Watch,Power Bank,Backpack,Sneakers,Coffee Machine,Water Heater,Electric Kettle,Kitchen Organizer,Gaming Console,Camera,Tablet,Portable Speaker,LED Strip Lights,Car Phone Holder,Portable Blender' }}"
           SYNC_STORE_CONCURRENCY: ${{ vars.SYNC_STORE_CONCURRENCY || '6' }}
           SYNC_SCRAPER_ENABLED: "1"
           SYNC_SCRAPER_AUTO: "1"

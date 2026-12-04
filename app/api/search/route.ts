@@ -18,6 +18,12 @@ import {
   filterProductsForCategory,
   getCategorySearchKeyword,
 } from "@/lib/data/category-keywords";
+import {
+  countDistinctStores,
+  fetchLiveMultiStoreFallback,
+  LIVE_MULTI_STORE_MIN_STORES,
+  mergeFallbackSearchItems,
+} from "@/lib/search/live-store-fallback";
 
 export const maxDuration = 60;
 
@@ -106,7 +112,22 @@ export async function GET(req: NextRequest) {
     ? filterProductsForCategory(page.items, category)
     : page.items;
 
-  const cards = categoryItems
+  let mergedItems = categoryItems;
+  let addedFallbackItems = 0;
+  if (countDistinctStores(mergedItems) < LIVE_MULTI_STORE_MIN_STORES) {
+    const fallback = await fetchLiveMultiStoreFallback(searchQuery, {
+      originalQuery: searchQuery,
+    });
+    if (fallback.items.length > 0) {
+      mergedItems = mergeFallbackSearchItems(mergedItems, fallback.items);
+      addedFallbackItems = Math.max(0, mergedItems.length - categoryItems.length);
+      console.log(
+        `[api/search] live multi-store fallback providers=[${fallback.providers.join(",")}] items=${fallback.items.length} query="${searchQuery}"`,
+      );
+    }
+  }
+
+  const cards = mergedItems
     .map((item) => ({ item, card: item.productCard ?? toProductCard(item) }))
     .filter(
       (row): row is { item: (typeof page.items)[number]; card: NonNullable<ReturnType<typeof toProductCard>> } =>
@@ -157,7 +178,9 @@ export async function GET(req: NextRequest) {
 
   const body = {
     products,
-    total: category ? products.length : page.total,
+    total: category
+      ? products.length
+      : Math.max(page.total, categoryItems.length) + addedFallbackItems,
     translated: wasTranslated ? searchQuery : null,
     storeCounts,
     hasMore: category ? false : page.hasMore,
