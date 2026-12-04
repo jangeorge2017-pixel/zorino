@@ -1,5 +1,5 @@
 import SearchPageClient from "@/components/SearchPageClient";
-import { getSearchFilters, getSearchResults, getSearchResultsPage } from "@/lib/data/homepage";
+import { getSearchFilters, getSearchResultsPage } from "@/lib/data/homepage";
 import { generateMetadata as buildSeoMetadata } from "@/lib/seo/metadata";
 import { SEARCH_ENGINE_DEFAULTS } from "@/lib/search/types";
 import { getServerIntlPreferences } from "@/lib/international/preferences";
@@ -36,7 +36,6 @@ export default async function SearchPage({ params, searchParams }: SearchPagePro
   // currency — US$150 vs EGP≈7500 floors, and rendered prices, never raw EGP
   // digits judged against a USD baseline.
   const { currencyCode } = await getServerIntlPreferences(locale === "ar" ? "ar" : "en");
-  const filters = await getSearchFilters(await getSearchResults(trimmed, sort, currencyCode));
   const firstPage = await getSearchResultsPage(
     trimmed,
     0,
@@ -44,6 +43,7 @@ export default async function SearchPage({ params, searchParams }: SearchPagePro
     sort,
     currencyCode,
   );
+  const filters = await getSearchFilters(firstPage.items);
 
   return (
     <SearchPageClient
