@@ -129,7 +129,7 @@ function passesStrictTitle(name: string, intent: StrictIntent | null): boolean {
 
 const STRICT_TIER1_MIN_RESULTS = 12;
 const SEARCH_STORE_ROW_COLUMNS =
-  "id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency";
+  "id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency, products(category_slug)";
 
 const BRAND_FAMILIES: ReadonlyArray<{
   family: string;
@@ -376,6 +376,10 @@ type LowestPriceRow = {
   country_code: string;
   currency: string;
   category_slug?: string | null;
+  products?:
+    | { category_slug?: string | null }
+    | Array<{ category_slug?: string | null }>
+    | null;
 };
 
 /** Infer a useful category from the product name when the DB stores "general". */
@@ -1277,18 +1281,30 @@ export async function getFamilyBreadthResultsFromDatabase(
 export async function getSearchResultsFromDatabase(
   query: string,
   limit = 24,
-  options?: { timeoutMs?: number; useFuzzyMatch?: boolean; originalQuery?: string },
+  options?: {
+    timeoutMs?: number;
+    useFuzzyMatch?: boolean;
+    originalQuery?: string;
+    lightweight?: boolean;
+  },
 ): Promise<SearchResultItem[]> {
   const deadline = options?.timeoutMs;
   const useFuzzy = options?.useFuzzyMatch === true;
   const originalQuery = options?.originalQuery;
+  const lightweight = options?.lightweight === true;
   if (!deadline || deadline <= 0) {
-    return loadSearchResultsFromDatabase(query, limit, useFuzzy, originalQuery);
+    return loadSearchResultsFromDatabase(
+      query,
+      limit,
+      useFuzzy,
+      originalQuery,
+      lightweight,
+    );
   }
 
   return new Promise<SearchResultItem[]>((resolve) => {
     const timer = setTimeout(() => resolve([]), deadline);
-    loadSearchResultsFromDatabase(query, limit, useFuzzy, originalQuery).then(
+    loadSearchResultsFromDatabase(query, limit, useFuzzy, originalQuery, lightweight).then(
       (items) => {
         clearTimeout(timer);
         resolve(items);
@@ -1373,8 +1389,12 @@ export async function getSyncedStoreResultsFromDatabase(
 }
 
 const SEARCH_CANDIDATE_POOL_LIMIT_PER_STORE = 6;
+const WEB_SEARCH_CANDIDATE_POOL_LIMIT = 80;
+const SEARCH_DATABASE_QUERY_TIMEOUT_MS = 2_000;
 const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60_000;
 const SEARCH_RESULT_CACHE_MAX_ENTRIES = 50;
+const WEB_SEARCH_RESULT_CACHE_TTL_MS = 3 * 60_000;
+const WEB_SEARCH_RESULT_CACHE_MAX_ENTRIES = 25;
 
 type SearchResultCacheEntry = {
   items: SearchResultItem[];
@@ -1382,6 +1402,7 @@ type SearchResultCacheEntry = {
 };
 
 const searchResultCache = new Map<string, SearchResultCacheEntry>();
+const webSearchResultCache = new Map<string, SearchResultCacheEntry>();
 let searchResultCacheEpoch = 0;
 
 function searchResultCacheKey(
@@ -1389,6 +1410,7 @@ function searchResultCacheKey(
   limit: number,
   useFuzzyMatch: boolean,
   originalQuery?: string,
+  lightweight = false,
 ): string {
   return [
     getSearchCacheVersion(),
@@ -1397,12 +1419,14 @@ function searchResultCacheKey(
     (originalQuery ?? "").trim().toLowerCase(),
     String(limit),
     useFuzzyMatch ? "fuzzy" : "strict",
+    lightweight ? "web-light" : "full",
   ].join("|");
 }
 
 /** Test hook - clears the in-memory search result cache between tests. */
 export function resetSearchResultCacheForTests(): void {
   searchResultCache.clear();
+  webSearchResultCache.clear();
 }
 
 async function loadSearchCandidatePool(
@@ -1439,16 +1463,24 @@ async function loadSearchResultsFromDatabase(
   limit: number,
   useFuzzyMatch = false,
   originalQuery?: string,
+  lightweight = false,
 ): Promise<SearchResultItem[]> {
-  const cacheKey = searchResultCacheKey(query, limit, useFuzzyMatch, originalQuery);
-  const cached = searchResultCache.get(cacheKey);
+  const cacheKey = searchResultCacheKey(
+    query,
+    limit,
+    useFuzzyMatch,
+    originalQuery,
+    lightweight,
+  );
+  const resultCache = lightweight ? webSearchResultCache : searchResultCache;
+  const cached = resultCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
     // Refresh recency so the bounded map behaves as an LRU, not plain FIFO.
-    searchResultCache.delete(cacheKey);
-    searchResultCache.set(cacheKey, cached);
+    resultCache.delete(cacheKey);
+    resultCache.set(cacheKey, cached);
     return cached.items;
   }
-  if (cached) searchResultCache.delete(cacheKey);
+  if (cached) resultCache.delete(cacheKey);
 
   const supabase = supabaseClientFactoryForTests
     ? supabaseClientFactoryForTests()
@@ -1479,25 +1511,58 @@ async function loadSearchResultsFromDatabase(
     ...bilingualQueries,
   );
   const orFilter = strictCandidateFilterForGroups(groups);
-  const categoryIds = await categoryProductIdOrFilter(
-    supabase,
-    [query, originalQuery, ...bilingualQueries],
-    limit,
-  );
-  const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
+  if (!orFilter) return [];
 
-  if (!combinedOrFilter) return [];
+  let candidateRows: LowestPriceRow[];
+  if (lightweight) {
+    try {
+      const query = withHttpsImageFilter(
+        db(supabase)
+          .from("lowest_prices_today")
+          .select(`${SEARCH_STORE_ROW_COLUMNS}, products(category_slug)`)
+          .or(orFilter)
+          .in("country_code", [...CATALOG_COUNTRIES])
+          .in("currency", currencyCodes)
+          .not("image_url", "is", null)
+          .neq("image_url", ""),
+      );
+      const boundedQuery = typeof query.abortSignal === "function"
+        ? query.abortSignal(AbortSignal.timeout(SEARCH_DATABASE_QUERY_TIMEOUT_MS))
+        : query;
+      const { data, error } = await boundedQuery
+        .order("discount_percent", { ascending: false })
+        .order("product_name", { ascending: true })
+        .order("id", { ascending: true })
+        .limit(WEB_SEARCH_CANDIDATE_POOL_LIMIT);
+      if (error) {
+        console.error("[db] lightweight search query error:", error.code ?? error.message);
+        return [];
+      }
+      candidateRows = (data ?? []) as unknown as LowestPriceRow[];
+    } catch (error) {
+      console.error("[db] lightweight search query failed:", error);
+      return [];
+    }
+  } else {
+    const categoryIds = await categoryProductIdOrFilter(
+      supabase,
+      [query, originalQuery, ...bilingualQueries],
+      limit,
+    );
+    const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
+    if (!combinedOrFilter) return [];
 
-  const storeNames = await getRealMerchantNames(supabase);
-  const partitions = storeNames.length > 0
-    ? storeNames.map((value) => ({ column: "store_name" as const, value }))
-    : REAL_CATALOG_PROVIDERS.map((value) => ({ column: "provider" as const, value }));
-  const storeRows = await Promise.all(
-    partitions.map((partition) =>
-      loadSearchCandidatePool(supabase, combinedOrFilter, partition),
-    ),
-  );
-  const candidateRows = storeRows.flat();
+    const storeNames = await getRealMerchantNames(supabase);
+    const partitions = storeNames.length > 0
+      ? storeNames.map((value) => ({ column: "store_name" as const, value }))
+      : REAL_CATALOG_PROVIDERS.map((value) => ({ column: "provider" as const, value }));
+    const storeRows = await Promise.all(
+      partitions.map((partition) =>
+        loadSearchCandidatePool(supabase, combinedOrFilter, partition),
+      ),
+    );
+    candidateRows = storeRows.flat();
+  }
   if (candidateRows.length === 0) return [];
 
   const seenStoreProducts = new Set<string>();
@@ -1517,25 +1582,34 @@ async function loadSearchResultsFromDatabase(
   const rows = selectStrictTierRows(usableRows, groups);
   if (rows.length === 0) return [];
 
-  const productIds = rows.map((r) => r.product_id);
-  const { data: productRows } = await db(supabase)
-    .from("products")
-    .select("id, category_slug")
-    .in("id", productIds);
-
-  const categoryMap = new Map<string, string | null>();
-  for (const p of productRows ?? []) {
-    categoryMap.set(p.id, p.category_slug);
+  let categoryMap = new Map<string, string | null>();
+  if (!lightweight) {
+    const productIds = rows.map((row) => row.product_id);
+    const { data: productRows } = await db(supabase)
+      .from("products")
+      .select("id, category_slug")
+      .in("id", productIds);
+    categoryMap = new Map(
+      (productRows ?? []).map((product: { id: string; category_slug: string | null }) => [
+        product.id,
+        product.category_slug,
+      ]),
+    );
   }
 
   const results = rows.map((row) => {
-    row.category_slug = categoryMap.get(row.product_id) ?? null;
-    return rowToSearchResultItem(row);
+    const relatedProduct = Array.isArray(row.products) ? row.products[0] : row.products;
+    return rowToSearchResultItem({
+      ...row,
+      category_slug: lightweight
+        ? relatedProduct?.category_slug ?? row.category_slug
+        : categoryMap.get(row.product_id) ?? null,
+    });
   });
 
   sortByCombinedRelevance(results, query, originalQuery);
 
-  // One-by-one round robin after bounded, parallel store-scoped reads.
+  // Balance the bounded candidate window in memory before applying the result cap.
   const balanced = balanceFlatMarketplaceList(
     results,
     storeKeyForResult,
@@ -1547,13 +1621,19 @@ async function loadSearchResultsFromDatabase(
   const finalResults = balanced.slice(0, limit);
   if (finalResults.length > 0) {
     setBoundedCacheEntry(
-      searchResultCache,
+      resultCache,
       cacheKey,
       {
         items: finalResults,
-        expiresAt: Date.now() + SEARCH_RESULT_CACHE_TTL_MS,
+        expiresAt:
+          Date.now() +
+          (lightweight
+            ? WEB_SEARCH_RESULT_CACHE_TTL_MS
+            : SEARCH_RESULT_CACHE_TTL_MS),
       },
-      SEARCH_RESULT_CACHE_MAX_ENTRIES,
+      lightweight
+        ? WEB_SEARCH_RESULT_CACHE_MAX_ENTRIES
+        : SEARCH_RESULT_CACHE_MAX_ENTRIES,
     );
   }
   return finalResults;

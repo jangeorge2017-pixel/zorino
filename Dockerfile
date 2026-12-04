@@ -97,7 +97,7 @@ WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     HOME=/app \
-    NODE_OPTIONS=--max-old-space-size=200 \
+    NODE_OPTIONS=--max-old-space-size=180 \
     HOSTNAME="0.0.0.0" \
     PORT=10000
 
@@ -115,7 +115,6 @@ USER nextjs
 
 EXPOSE 10000
 
-# Standalone server starts faster and uses ~100-160MB RSS, well below the 512MB
-# Render container limit. The 200MB old-space cap leaves headroom for native
-# allocations. npm has no writable cache dir for the nextjs user.
-CMD ["sh", "-c", "export HOSTNAME=0.0.0.0; exec node --max-old-space-size=200 .next/standalone/server.js"]
+# The 180MB old-space cap leaves native-allocation headroom under Render's 512MB
+# container limit. npm has no writable cache dir for the nextjs user.
+CMD ["sh", "-c", "export HOSTNAME=0.0.0.0; exec node --max-old-space-size=180 .next/standalone/server.js"]

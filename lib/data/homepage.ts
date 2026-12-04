@@ -24,6 +24,7 @@ import {
 import { withFallbackCategories } from "@/lib/zorino-home/presentation";
 import { isSupportedCurrency, type CurrencyCode } from "@/lib/international/config";
 import { formatCurrency as formatCurrencyValue } from "@/lib/international/format";
+import { isWebSupabaseOnly } from "@/lib/sync/config";
 import {
   countDistinctStores,
   fetchLiveMultiStoreFallback,
@@ -419,7 +420,7 @@ export async function getSearchResultsPage(
   const searchQuery = translatedQuery || query.trim();
 
   const { searchResultsPagedSurface } = await import("@/lib/canonical/consumption/search");
-  const page = await searchResultsPagedSurface(
+  const searchPage = await searchResultsPagedSurface(
     searchQuery,
     offset,
     limit,
@@ -427,19 +428,32 @@ export async function getSearchResultsPage(
     activeCurrency,
     wasTranslated,
     originalQuery || translatedOriginal || query.trim(),
-  );
+    true,
+  ).catch((error) => {
+    if (!isWebSupabaseOnly()) throw error;
+    console.error("[search-page] Supabase-only search failed:", error);
+    return {
+      items: [],
+      total: 0,
+      offset,
+      limit,
+      hasMore: false,
+    };
+  });
 
-  if (offset === 0 && countDistinctStores(page.items) < LIVE_MULTI_STORE_MIN_STORES) {
+  if (isWebSupabaseOnly()) return searchPage;
+
+  if (offset === 0 && countDistinctStores(searchPage.items) < LIVE_MULTI_STORE_MIN_STORES) {
     const fallback = await fetchLiveMultiStoreFallback(searchQuery, {
       originalQuery: originalQuery || translatedOriginal || query.trim(),
-      providerIds: getMissingLiveFallbackProviders(page.items),
+      providerIds: getMissingLiveFallbackProviders(searchPage.items),
     });
     if (fallback.items.length > 0) {
-      const items = mergeFallbackSearchItems(page.items, fallback.items);
-      const added = Math.max(0, items.length - page.items.length);
-      const total = Math.max(page.total, page.items.length) + added;
+      const items = mergeFallbackSearchItems(searchPage.items, fallback.items);
+      const added = Math.max(0, items.length - searchPage.items.length);
+      const total = Math.max(searchPage.total, searchPage.items.length) + added;
       return {
-        ...page,
+        ...searchPage,
         items,
         total,
         hasMore: offset + limit < total,
@@ -447,7 +461,7 @@ export async function getSearchResultsPage(
     }
   }
 
-  return page;
+  return searchPage;
 }
 
 /** Filter options for search page — derived from live search results across all active providers. */

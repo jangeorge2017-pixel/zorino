@@ -18,6 +18,7 @@ import {
   filterProductsForCategory,
   getCategorySearchKeyword,
 } from "@/lib/data/category-keywords";
+import { isWebSupabaseOnly } from "@/lib/sync/config";
 import {
   countDistinctStores,
   fetchLiveMultiStoreFallback,
@@ -32,8 +33,8 @@ const MAX_QUERY_LENGTH = 120;
 
 // Bounded in-memory LRU for repeated searches (typing back/forth, compare
 // revisits). Read-only: nothing is written back to the database.
-const SEARCH_API_CACHE_TTL_MS = 5 * 60_000;
-const SEARCH_API_CACHE_MAX_ENTRIES = 50;
+const SEARCH_API_CACHE_TTL_MS = 3 * 60_000;
+const SEARCH_API_CACHE_MAX_ENTRIES = 25;
 type SearchApiCacheEntry = { body: unknown; expiresAt: number };
 const searchApiCache = new Map<string, SearchApiCacheEntry>();
 
@@ -86,7 +87,22 @@ export async function GET(req: NextRequest) {
   }
 
   const trimmed = q.trim();
-  const { translatedQuery, wasTranslated } = await translateSearchQuery(trimmed);
+  let translatedQuery: string;
+  let wasTranslated: boolean;
+  try {
+    ({ translatedQuery, wasTranslated } = await translateSearchQuery(trimmed));
+  } catch (error) {
+    console.error("[api/search] Query translation failed:", error);
+    return searchJson({
+      products: [],
+      total: 0,
+      translated: null,
+      storeCounts: {},
+      hasMore: false,
+      offset: 0,
+      limit,
+    });
+  }
   const searchQuery = translatedQuery || trimmed;
 
   const country = detectCountryFromHeaders(req);
@@ -115,7 +131,11 @@ export async function GET(req: NextRequest) {
 
   let mergedItems = categoryItems;
   let addedFallbackItems = 0;
-  if (category && countDistinctStores(mergedItems) < LIVE_MULTI_STORE_MIN_STORES) {
+  if (
+    !isWebSupabaseOnly() &&
+    category &&
+    countDistinctStores(mergedItems) < LIVE_MULTI_STORE_MIN_STORES
+  ) {
     const fallback = await fetchLiveMultiStoreFallback(searchQuery, {
       originalQuery: trimmed,
       providerIds: getMissingLiveFallbackProviders(mergedItems),

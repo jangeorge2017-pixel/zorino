@@ -58,13 +58,23 @@ const SURFACE = "search" as const;
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const PROVIDER_FETCH_TIMEOUT_MS = 8_000;
 const CANONICAL_SEARCH_CACHE_MAX_ENTRIES = 50;
+const WEB_SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
+const WEB_SEARCH_CACHE_MAX_ENTRIES = 25;
+const WEB_DB_SEARCH_TIMEOUT_MS = 2_000;
 const canSearchCache = new Map<string, { items: SearchResultItem[]; expiresAt: number }>();
+const webSearchCache = new Map<string, { items: SearchResultItem[]; expiresAt: number }>();
 
 function setCanonicalSearchCache(
   key: string,
   value: { items: SearchResultItem[]; expiresAt: number },
+  lightweight = false,
 ): void {
-  setBoundedCacheEntry(canSearchCache, key, value, CANONICAL_SEARCH_CACHE_MAX_ENTRIES);
+  setBoundedCacheEntry(
+    lightweight ? webSearchCache : canSearchCache,
+    key,
+    value,
+    lightweight ? WEB_SEARCH_CACHE_MAX_ENTRIES : CANONICAL_SEARCH_CACHE_MAX_ENTRIES,
+  );
 }
 
 /** Test hook — replaces the live fetcher. */
@@ -85,6 +95,7 @@ async function fetchCanonicalInputs(
   capped: number,
   useFuzzyMatch = false,
   originalQuery?: string,
+  lightweightSearch = false,
 ): Promise<{
   liveListings: RawProviderListing[];
   dbItems: SearchResultItem[];
@@ -130,14 +141,34 @@ async function fetchCanonicalInputs(
   const [dbItems, activeProviders] = await Promise.all([
     (await import("@/lib/integration/database-catalog"))
       .getSearchResultsFromDatabase(query.trim(), capped * 3, {
+        ...(lightweightSearch
+          ? {
+              timeoutMs: WEB_DB_SEARCH_TIMEOUT_MS,
+              lightweight: true,
+            }
+          : {}),
         useFuzzyMatch,
         originalQuery,
       })
       .catch(() => [] as SearchResultItem[]),
-    getActiveProductionProviders().catch(() => []),
+    lightweightSearch
+      ? Promise.resolve([])
+      : getActiveProductionProviders().catch(() => []),
   ]);
 
-  return { liveListings: allRaw, dbItems, activeProviders: activeProviders as string[] };
+  return {
+    liveListings: allRaw,
+    dbItems,
+    activeProviders: lightweightSearch
+      ? [
+          ...new Set(
+            dbItems
+              .map((item) => item.storeSlug)
+              .filter((provider): provider is string => Boolean(provider)),
+          ),
+        ]
+      : (activeProviders as string[]),
+  };
 }
 
 /**
@@ -311,9 +342,12 @@ export async function canonicalSearchProducts(
   activeCurrency?: CurrencyCode,
   useFuzzyMatch = false,
   originalQuery?: string,
+  webSearchOnly = false,
 ): Promise<SearchResultItem[]> {
   const guardCurrency: CurrencyCode = activeCurrency ?? "USD";
-  if (!isSurfaceEnabled(SURFACE)) {
+  const supabaseOnly = isWebSupabaseOnly();
+  const lightweightSearch = webSearchOnly && isWebSupabaseOnly();
+  if (!isSurfaceEnabled(SURFACE) && !supabaseOnly) {
     // Cache-first landing path: serve the persisted balanced pool immediately
     // (the common case), and only build when the query has never been cached.
     // Without Supabase service credentials this falls through to the legacy
@@ -346,12 +380,19 @@ export async function canonicalSearchProducts(
   const capped = Math.min(limit, SEARCH_ENGINE_DEFAULTS.MAX_DISPLAY_LIMIT);
 
   const sort = sortBy ?? "relevance";
-  const cacheKey = `canonical-search:${getSearchCacheVersion()}:${trimmed.toLowerCase()}:${capped}:sort:${sort}:cur:${guardCurrency}:fuzzy:${useFuzzyMatch}${originalQuery ? `:orig:${originalQuery.trim().toLowerCase()}` : ""}`;
-  const cached = canSearchCache.get(cacheKey);
+  const resultCache = lightweightSearch ? webSearchCache : canSearchCache;
+  const cacheKey = `canonical-search:${getSearchCacheVersion()}:${trimmed.toLowerCase()}:${capped}:sort:${sort}:cur:${guardCurrency}:fuzzy:${useFuzzyMatch}:web:${lightweightSearch}${originalQuery ? `:orig:${originalQuery.trim().toLowerCase()}` : ""}`;
+  const cached = resultCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.items.slice(0, capped);
 
   try {
-    const inputs = await fetchCanonicalInputs(trimmed, capped, useFuzzyMatch, originalQuery);
+    const inputs = await fetchCanonicalInputs(
+      trimmed,
+      capped,
+      useFuzzyMatch,
+      originalQuery,
+      lightweightSearch,
+    );
     const pooled = assembleCanonicalSearchPool({
       ...inputs,
       query: trimmed,
@@ -365,6 +406,7 @@ export async function canonicalSearchProducts(
     // same fallback contract as the exception path below - the canonical spine
     // is additive, not a replacement for the working search pipeline.
     if (pooled.items.length === 0) {
+      if (lightweightSearch) return [];
       const legacy = await searchProducts(trimmed, capped, {
         optimizeForDeviceIntent: true,
         sortBy: sort,
@@ -376,7 +418,7 @@ export async function canonicalSearchProducts(
         setCanonicalSearchCache(cacheKey, {
           items: legacy,
           expiresAt: Date.now() + CACHE_TTL_MS,
-        });
+        }, lightweightSearch);
         return legacy;
       }
       return pooled.items;
@@ -384,10 +426,14 @@ export async function canonicalSearchProducts(
 
     setCanonicalSearchCache(cacheKey, {
       items: pooled.items,
-      expiresAt: Date.now() + CACHE_TTL_MS,
-    });
+      expiresAt: Date.now() + (lightweightSearch ? WEB_SEARCH_CACHE_TTL_MS : CACHE_TTL_MS),
+    }, lightweightSearch);
     return pooled.items;
-  } catch {
+  } catch (error) {
+    if (lightweightSearch) {
+      console.error("[search] Supabase-only search failed:", error);
+      return [];
+    }
     return searchProducts(trimmed, capped, {
       optimizeForDeviceIntent: true,
       sortBy: sort,
@@ -406,6 +452,7 @@ export async function searchProductsSurface(
   activeCurrency?: CurrencyCode,
   useFuzzyMatch = false,
   originalQuery?: string,
+  webSearchOnly = false,
 ): Promise<SearchResultItem[]> {
   // Guard math defaults to USD (classic engine behavior); DISPLAY honors the
   // visitor's active currency, falling back to the EGP legacy when no currency
@@ -419,6 +466,7 @@ export async function searchProductsSurface(
     guardCurrency,
     useFuzzyMatch,
     originalQuery,
+    webSearchOnly,
   );
   // Display seam: convert source currency to the visitor's ACTIVE currency so
   // formatPrice() (which is called WITHOUT fromCurrency) renders the real
@@ -538,10 +586,13 @@ export async function searchResultsPagedSurface(
   activeCurrency?: CurrencyCode,
   useFuzzyMatch = false,
   originalQuery?: string,
+  webSearchOnly = false,
 ): Promise<SearchPageResult> {
   const guardCurrency: CurrencyCode = activeCurrency ?? "USD";
   const displayCurrency: CurrencyCode = activeCurrency ?? DISPLAY_CURRENCY;
-  if (!isSurfaceEnabled(SURFACE)) {
+  const supabaseOnly = isWebSupabaseOnly();
+  const lightweightSearch = webSearchOnly && supabaseOnly;
+  if (!isSurfaceEnabled(SURFACE) && !supabaseOnly) {
     const trimmed = query.trim();
     if (!trimmed) {
       return { items: [], total: 0, offset: 0, limit, hasMore: false };
@@ -622,6 +673,25 @@ export async function searchResultsPagedSurface(
   const safeLimit = Number.isFinite(limit)
     ? Math.max(1, Math.floor(limit))
     : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE;
+
+  if (lightweightSearch) {
+    const pool = await canonicalSearchProducts(
+      trimmed,
+      SEARCH_ENGINE_DEFAULTS.MAX_DISPLAY_LIMIT,
+      sortBy,
+      guardCurrency,
+      useFuzzyMatch,
+      originalQuery,
+      webSearchOnly,
+    );
+    const page = sliceSearchPage(pool, safeOffset, safeLimit);
+    return {
+      ...page,
+      items: toDisplayCurrency(page.items, displayCurrency),
+      total: pool.length,
+      hasMore: safeOffset + safeLimit < pool.length,
+    };
+  }
 
   // Canonical pool + exact DB count race together; a slow/failed count
   // resolves 0 so the pool length keeps the historical in-window behaviour.

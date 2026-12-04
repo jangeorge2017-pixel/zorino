@@ -4,13 +4,14 @@ import { translateSearchQuery } from "@/lib/search/query-translation";
 import { buildCombinedSearchOrFilter } from "@/lib/integration/word-match-filter";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
+import { isWebSupabaseOnly } from "@/lib/sync/config";
 import type { ListingCondition } from "@/lib/search/types";
 
 const MAX_SEARCH_LIMIT = 60;
 
 // Bounded in-memory LRU for repeated searches. Read-only (no DB writes).
-const PRODUCT_SEARCH_CACHE_TTL_MS = 5 * 60_000;
-const PRODUCT_SEARCH_CACHE_MAX_ENTRIES = 50;
+const PRODUCT_SEARCH_CACHE_TTL_MS = 3 * 60_000;
+const PRODUCT_SEARCH_CACHE_MAX_ENTRIES = 25;
 type ProductSearchCacheEntry = { body: unknown; expiresAt: number };
 const productSearchCache = new Map<string, ProductSearchCacheEntry>();
 
@@ -116,11 +117,11 @@ export async function GET(req: NextRequest) {
   const cached = readProductSearchCache(cacheKey);
   if (cached) return productSearchJson(cached);
 
-  const { translatedQuery, isArabic, isFrancoArab } = await translateSearchQuery(q);
-  const searchQuery = translatedQuery || q;
-  const wasTranslated = isArabic || isFrancoArab;
-
   try {
+    const { translatedQuery, isArabic, isFrancoArab } = await translateSearchQuery(q);
+    const searchQuery = translatedQuery || q;
+    const wasTranslated = isArabic || isFrancoArab;
+
     // Primary: full search engine with translated query
     let results = await searchProductsSurface(
       searchQuery,
@@ -129,12 +130,21 @@ export async function GET(req: NextRequest) {
       undefined,
       wasTranslated,
       q,
+      true,
     );
 
     // Fallback 1: if translated search empty and query was translated, try original query
     let hasData = Array.isArray(results) && results.length > 0;
-    if (!hasData && wasTranslated && searchQuery !== q) {
-      const fallbackResults = await searchProductsSurface(q, MAX_SEARCH_LIMIT);
+    if (!hasData && !isWebSupabaseOnly() && wasTranslated && searchQuery !== q) {
+      const fallbackResults = await searchProductsSurface(
+        q,
+        MAX_SEARCH_LIMIT,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        true,
+      );
       if (fallbackResults.length > 0) {
         results = fallbackResults;
         hasData = true;
@@ -142,7 +152,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Fallback 2: direct Supabase ilike on local catalog with translated query
-    if (!hasData) {
+    if (!hasData && !isWebSupabaseOnly()) {
       const supabase = createSupabaseAnonClient();
       if (supabase) {
         const combinedFilter = buildCombinedSearchOrFilter(searchQuery, q);

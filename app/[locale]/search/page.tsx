@@ -36,14 +36,34 @@ export default async function SearchPage({ params, searchParams }: SearchPagePro
   // currency — US$150 vs EGP≈7500 floors, and rendered prices, never raw EGP
   // digits judged against a USD baseline.
   const { currencyCode } = await getServerIntlPreferences(locale === "ar" ? "ar" : "en");
-  const firstPage = await getSearchResultsPage(
-    trimmed,
-    0,
-    SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
-    sort,
-    currencyCode,
-  );
-  const filters = await getSearchFilters(firstPage.items);
+  type SearchPage = Awaited<ReturnType<typeof getSearchResultsPage>>;
+  let firstPage: SearchPage;
+  try {
+    firstPage = await getSearchResultsPage(
+      trimmed,
+      0,
+      SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
+      sort,
+      currencyCode,
+    );
+  } catch (error) {
+    console.error("[search-page] Initial results failed:", error);
+    firstPage = {
+      items: [],
+      total: 0,
+      offset: 0,
+      limit: SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
+      hasMore: false,
+    };
+  }
+
+  let filters: Awaited<ReturnType<typeof getSearchFilters>>;
+  try {
+    filters = await getSearchFilters(firstPage.items);
+  } catch (error) {
+    console.error("[search-page] Search filters failed:", error);
+    filters = { categories: [], stores: [] };
+  }
 
   return (
     <SearchPageClient
