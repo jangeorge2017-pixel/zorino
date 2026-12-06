@@ -21,6 +21,8 @@ type AssetImageProps = {
   onImageError?: () => void;
   /** Defaults: contain (full product visible); pass cover only when intentional crop is needed. */
   objectFit?: "cover" | "contain";
+  referrerPolicy?: React.ImgHTMLAttributes<HTMLImageElement>["referrerPolicy"];
+  fallbackSrcs?: string[];
 };
 
 /**
@@ -40,8 +42,14 @@ export default function AssetImage({
   priority,
   onImageError,
   objectFit,
+  referrerPolicy,
+  fallbackSrcs,
 }: AssetImageProps) {
-  const normalized = normalizeProductImageUrl(src) || PRODUCT_IMAGE_PLACEHOLDER;
+  const candidates = [src, ...(fallbackSrcs ?? [])]
+    .map((s) => normalizeProductImageUrl(s))
+    .filter((s, i, arr): s is string => Boolean(s) && arr.indexOf(s) === i);
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const normalized = candidates[candidateIndex] || PRODUCT_IMAGE_PLACEHOLDER;
   const [broken, setBroken] = useState(false);
   // Never start remote images at opacity 0 — CDN/onLoad races left black wells.
   const [loaded, setLoaded] = useState(true);
@@ -51,6 +59,7 @@ export default function AssetImage({
   const [srcKey, setSrcKey] = useState(src);
   if (src !== srcKey) {
     setSrcKey(src);
+    setCandidateIndex(0);
     setBroken(false);
     setLoaded(true);
   }
@@ -91,6 +100,12 @@ export default function AssetImage({
   const isSvg = /\.svg(?:$|\?)/i.test(displaySrc);
 
   const handleError = () => {
+    const next = candidateIndex + 1;
+    if (next < candidates.length) {
+      setCandidateIndex(next);
+      setLoaded(true);
+      return;
+    }
     setBroken(true);
     onImageError?.();
   };
@@ -110,6 +125,7 @@ export default function AssetImage({
     unoptimized: !isLocal || isSvg,
     loading: priority ? ("eager" as const) : ("lazy" as const),
     decoding: "async" as const,
+    referrerPolicy: referrerPolicy ?? "no-referrer",
     style: { objectFit: fit, objectPosition: "center" as const },
     onError: handleError,
     onLoad: handleLoad,

@@ -95,6 +95,8 @@ function formatCurrency(amount: number, currencyCode: string): string {
 }
 
 
+type DbFallbackDeal = TrendingDealCard & { providerKey: string; storeSlug: string; category?: string };
+
 async function getDbFallbackDeals(limit = 24): Promise<TrendingDealCard[]> {
   try {
     const supabase = createSupabaseAnonClient();
@@ -106,14 +108,15 @@ async function getDbFallbackDeals(limit = 24): Promise<TrendingDealCard[]> {
       .like("image_url", "https://%")
       .not("affiliate_url", "is", null)
       .order("computed_at", { ascending: false })
-      .limit(Math.max(limit * 4, 48));
+      .limit(Math.max(limit * 6, 96));
     if (error || !data) return [];
 
     const seen = new Set<string>();
-    const out: TrendingDealCard[] = [];
+    const out: DbFallbackDeal[] = [];
     for (const row of data as any[]) {
       const image = normalizeProductImageUrl(row.image_url);
       if (!isUsableRemoteProductImageUrl(image)) continue;
+      if (image.startsWith("data:")) continue;
       const price = Number(row.lowest_price ?? 0);
       if (!Number.isFinite(price) || price <= 0) continue;
       const original = Number(row.original_price ?? 0);
@@ -124,33 +127,63 @@ async function getDbFallbackDeals(limit = 24): Promise<TrendingDealCard[]> {
       const key = String(row.product_id ?? row.id ?? name).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      const destination = (row.affiliate_url || row.external_url || "").trim();
+      const destination = String(row.affiliate_url || row.external_url || "").trim();
       if (!destination.startsWith("https://")) continue;
       const computedAt = Date.parse(String(row.computed_at ?? ""));
       const updatedMins = Number.isFinite(computedAt) ? Math.max(0, Math.round((Date.now() - computedAt) / 60000)) : 60;
+      const providerKey = String(row.provider ?? row.store_name ?? "store").toLowerCase();
       out.push({
         id: String(row.id ?? row.product_id ?? key),
         productId: String(row.product_id ?? row.id ?? key),
         name,
         imageSrc: image,
+        emoji: "🛍️",
         price,
         originalPrice,
         discount,
         currency: String(row.currency ?? "USD").toUpperCase(),
         store: String(row.store_name ?? row.provider ?? "Store"),
-        storeSlug: String(row.provider ?? "").toLowerCase(),
+        storeSlug: providerKey,
+        storeLogoSrc: "",
+        storeInitial: String(row.store_name ?? row.provider ?? "S").slice(0, 2).toUpperCase(),
         rating: 0,
         reviews: 0,
         category: String((row as any).category_slug ?? "general"),
         updatedMins,
+        priceHistory: [originalPrice, price],
         affiliateUrl: destination,
-      } as TrendingDealCard);
-      if (out.length >= limit) break;
+        providerKey,
+      });
     }
-    return out;
+    return distributeByStore(out, limit);
   } catch {
     return [];
   }
+}
+
+function distributeByStore(items: DbFallbackDeal[], limit: number): TrendingDealCard[] {
+  const preferred = ["amazon", "noon", "jumia", "b-tech", "btech", "carrefour", "raneen", "aliexpress", "ebay"];
+  const groups = new Map<string, DbFallbackDeal[]>();
+  for (const item of items) {
+    const k = String(item.providerKey || item.storeSlug || "other").toLowerCase();
+    const arr = groups.get(k) ?? [];
+    arr.push(item);
+    groups.set(k, arr);
+  }
+  const orderedKeys = [
+    ...preferred.filter((k) => groups.has(k)),
+    ...[...groups.keys()].filter((k) => !preferred.includes(k)),
+  ];
+  const out: TrendingDealCard[] = [];
+  while (out.length < limit && orderedKeys.some((k) => (groups.get(k)?.length ?? 0) > 0)) {
+    for (const k of orderedKeys) {
+      const arr = groups.get(k);
+      if (!arr || arr.length === 0) continue;
+      out.push(arr.shift()!);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
 }
 
 function fillDealSection(existing: TrendingDealCard[], fallback: TrendingDealCard[], minCount: number, prefix: string): TrendingDealCard[] {
@@ -206,18 +239,27 @@ export async function getHomepageSectionProducts(): Promise<HomepageSectionProdu
     sections = { flash: [], priceDrops: [], newArrivals: [], topRated: [], editorsPicks: [] };
   }
 
-  const needFallback = [sections.flash, sections.priceDrops, sections.newArrivals].some((list) => (list?.length ?? 0) < 8);
-  const fallback = needFallback ? await getDbFallbackDeals(48) : [];
+  const fallback = await getDbFallbackDeals(60);
   const byDiscount = [...fallback].sort((a, b) => b.discount - a.discount || a.price - b.price);
   const byNewest = [...fallback].sort((a, b) => a.updatedMins - b.updatedMins || b.discount - a.discount);
-  const byPrice = [...fallback].sort((a, b) => a.price - b.price || b.discount - a.discount);
+  const byPrice = [...fallback].sort((a, b) => a.price - b.price);
+
+  const flash = fillDealSection(sections.flash ?? [], byDiscount, 8, "flash");
+  const used = new Set(flash.map((d) => String(d.productId ?? d.id ?? d.name).toLowerCase()));
+  const dropPool = (byDiscount.length ? byDiscount : byPrice).filter((d) => !used.has(String(d.productId ?? d.id ?? d.name).toLowerCase()));
+  const priceDrops = fillDealSection(sections.priceDrops ?? [], dropPool, 8, "drop");
+  for (const d of priceDrops) used.add(String(d.productId ?? d.id ?? d.name).toLowerCase());
+  const newPool = (byNewest.length ? byNewest : byPrice).filter((d) => !used.has(String(d.productId ?? d.id ?? d.name).toLowerCase()));
+  const newArrivals = fillDealSection(sections.newArrivals ?? [], newPool, 8, "new");
+  for (const d of newArrivals) used.add(String(d.productId ?? d.id ?? d.name).toLowerCase());
+  const restPool = fallback.filter((d) => !used.has(String(d.productId ?? d.id ?? d.name).toLowerCase()));
 
   return {
-    flash: fillDealSection(sections.flash ?? [], byDiscount, 8, "flash"),
-    priceDrops: fillDealSection(sections.priceDrops ?? [], byDiscount.length ? byDiscount : byPrice, 8, "drop"),
-    newArrivals: fillDealSection(sections.newArrivals ?? [], byNewest.length ? byNewest : byDiscount, 8, "new"),
-    topRated: fillDealSection(sections.topRated ?? [], byDiscount, 8, "rated"),
-    editorsPicks: fillDealSection(sections.editorsPicks ?? [], byDiscount, 8, "pick"),
+    flash,
+    priceDrops,
+    newArrivals,
+    topRated: fillDealSection(sections.topRated ?? [], restPool.length ? restPool : byDiscount, 8, "rated"),
+    editorsPicks: fillDealSection(sections.editorsPicks ?? [], [...restPool].reverse().length ? [...restPool].reverse() : byDiscount, 8, "pick"),
   };
 }
 
@@ -261,43 +303,52 @@ export async function getCouponsForPage() {
 
 /** Hero orbit ? live marketplace products (never broken placeholders). */
 export async function getHeroFloatingProducts(): Promise<FloatingProductCard[]> {
-  let deals: TrendingDealCard[] = [];
-  try {
-    deals = await getTrendingDeals(8);
-  } catch {
-    deals = [];
-  }
-
   const isUsableHeroDeal = (deal: TrendingDealCard) => {
     const image = normalizeProductImageUrl(deal.imageSrc);
-    return deal.price > 0 && isUsableRemoteProductImageUrl(image);
+    return (
+      deal.price > 0 &&
+      isUsableRemoteProductImageUrl(image) &&
+      !image.startsWith("data:")
+    );
   };
 
-  if (deals.filter(isUsableHeroDeal).length < 4) {
+  let pool: TrendingDealCard[] = [];
+  try {
+    const [dbPool, trending] = await Promise.all([
+      getDbFallbackDeals(30),
+      getTrendingDeals(12).catch(() => [] as TrendingDealCard[]),
+    ]);
+    const merged = [...dbPool, ...trending];
+    const seen = new Set<string>();
+    pool = merged.filter((d) => {
+      const key = String(d.productId ?? d.id ?? d.name ?? "").toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return isUsableHeroDeal(d);
+    });
+  } catch {
+    pool = [];
+  }
+
+  if (pool.length < 4) {
     try {
       const sections = await getHomepageSectionProducts();
-      const pool = [
-        ...deals,
-        ...sections.flash,
-        ...sections.priceDrops,
-        ...sections.newArrivals,
-        ...sections.topRated,
-        ...sections.editorsPicks,
-      ];
-      const seen = new Set<string>();
-      deals = pool.filter((d) => {
-        const key = String(d.productId ?? d.id ?? d.name ?? "");
-        if (!key || seen.has(key)) return false;
+      const extra = [...sections.flash, ...sections.priceDrops, ...sections.newArrivals, ...sections.topRated, ...sections.editorsPicks];
+      const seen = new Set(pool.map((d) => String(d.productId ?? d.id ?? d.name ?? "").toLowerCase()));
+      for (const d of extra) {
+        const key = String(d.productId ?? d.id ?? d.name ?? "").toLowerCase();
+        if (!key || seen.has(key) || !isUsableHeroDeal(d)) continue;
         seen.add(key);
-        return isUsableHeroDeal(d);
-      });
+        pool.push(d);
+      }
     } catch {
-      // keep existing deals
+      // keep pool
     }
   }
 
-  const usable = deals.filter(isUsableHeroDeal).slice(0, 4);
-  return usable.map((deal, index) => {
+  const usable = pool.slice(0, 30);
+  const selected = usable.slice(0, 4);
+  return selected.map((deal, index) => {
     const position = HERO_ORBIT_POSITIONS[index];
     const dealWithUrls = deal as TrendingDealCard & {
       productUrl?: string | null;
@@ -315,8 +366,14 @@ export async function getHeroFloatingProducts(): Promise<FloatingProductCard[]> 
     const href = external
       ? destinationUrl || ""
       : `/search?q=${encodeURIComponent(deal.name)}`;
+    const fallbacks = usable
+      .filter((d, i) => i !== index)
+      .map((d) => normalizeProductImageUrl(d.imageSrc))
+      .filter((src, i, arr) => isUsableRemoteProductImageUrl(src) && arr.indexOf(src) === i)
+      .slice(0, 12);
     return {
       imageSrc: normalizeProductImageUrl(deal.imageSrc),
+      imageFallbacks: fallbacks,
       discount: deal.discount > 0 ? `-${Math.round(deal.discount)}%` : "",
       price: formatCurrency(deal.price, deal.currency),
       original: deal.originalPrice > deal.price ? formatCurrency(deal.originalPrice, deal.currency) : "",

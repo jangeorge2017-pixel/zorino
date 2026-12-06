@@ -337,6 +337,7 @@ export interface FooterStatItem {
 
 export interface FloatingProductCard {
   imageSrc: string;
+  imageFallbacks?: string[];
   discount: string;
   price: string;
   original: string;

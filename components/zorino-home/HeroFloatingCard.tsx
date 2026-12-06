@@ -69,6 +69,8 @@ export default function HeroFloatingCard({ product }: HeroFloatingCardProps) {
           sizes="(min-width: 1280px) 640px, (min-width: 768px) 400px, 224px"
           objectFit="cover"
           priority
+          referrerPolicy="no-referrer"
+          fallbackSrcs={(product.imageFallbacks ?? []).map(preferOrbitImageSrc)}
         />
         {product.discount ? (
           <span className="zh-orbit-card__discount">{product.discount}</span>
