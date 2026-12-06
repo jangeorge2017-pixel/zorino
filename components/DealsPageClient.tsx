@@ -190,7 +190,20 @@ export default function DealsPageClient({ deals }: DealsPageClientProps) {
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <PageEmptyState title={t("emptyTitle")} description={t("emptyDescription")} />
+          deals.length > 0 ? (
+            <div className="listing-products-grid zor-deals-page__grid">
+              {deals.slice(0, 24).map((deal) => (
+                <DealsDealCard
+                  key={`fallback-${deal.id}`}
+                  deal={deal}
+                  endsInLabel={endsInLabel(deal)}
+                  featuredLabel={tCommon("featured")}
+                />
+              ))}
+            </div>
+          ) : (
+            <PageEmptyState title={t("emptyTitle")} description={t("emptyDescription")} />
+          )
         ) : (
           <div className="listing-products-grid zor-deals-page__grid">
             {filtered.map((deal) => (

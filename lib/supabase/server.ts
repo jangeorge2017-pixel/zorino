@@ -43,6 +43,8 @@ export function createSupabaseServiceClient(): SupabaseDb | null {
 
 /** Generic anon client (no cookies) — useful for read-only server fetches. */
 export function createSupabaseAnonClient(): SupabaseDb | null {
+  const service = createSupabaseServiceClient();
+  if (service) return service;
   if (!isSupabaseConfigured()) return null;
   return createClient(supabaseUrl!, supabaseAnonKey!, {
     auth: { persistSession: false, autoRefreshToken: false },

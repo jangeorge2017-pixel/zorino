@@ -7,7 +7,7 @@ import {
 } from "@/services/coupons";
 import { getStores } from "@/services/stores";
 import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
-import { normalizeProductImageUrl } from "@/lib/images/product-image";
+import { isUsableRemoteProductImageUrl, normalizeProductImageUrl } from "@/lib/images/product-image";
 import { hasOfficialStoreLogo, resolveStoreLogoSrc } from "@/lib/assets";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
 import {
@@ -94,6 +94,77 @@ function formatCurrency(amount: number, currencyCode: string): string {
   return formatCurrencyValue(amount, currencyCode);
 }
 
+
+async function getDbFallbackDeals(limit = 24): Promise<TrendingDealCard[]> {
+  try {
+    const supabase = createSupabaseAnonClient();
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from("lowest_prices_today")
+      .select("id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency, category_slug, computed_at")
+      .gt("lowest_price", 0)
+      .like("image_url", "https://%")
+      .not("affiliate_url", "is", null)
+      .order("computed_at", { ascending: false })
+      .limit(Math.max(limit * 4, 48));
+    if (error || !data) return [];
+
+    const seen = new Set<string>();
+    const out: TrendingDealCard[] = [];
+    for (const row of data as any[]) {
+      const image = normalizeProductImageUrl(row.image_url);
+      if (!isUsableRemoteProductImageUrl(image)) continue;
+      const price = Number(row.lowest_price ?? 0);
+      if (!Number.isFinite(price) || price <= 0) continue;
+      const original = Number(row.original_price ?? 0);
+      const originalPrice = Number.isFinite(original) && original > price ? original : price;
+      const discount = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
+      const name = String(row.product_name ?? "").trim();
+      if (!name) continue;
+      const key = String(row.product_id ?? row.id ?? name).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const destination = (row.affiliate_url || row.external_url || "").trim();
+      if (!destination.startsWith("https://")) continue;
+      const computedAt = Date.parse(String(row.computed_at ?? ""));
+      const updatedMins = Number.isFinite(computedAt) ? Math.max(0, Math.round((Date.now() - computedAt) / 60000)) : 60;
+      out.push({
+        id: String(row.id ?? row.product_id ?? key),
+        productId: String(row.product_id ?? row.id ?? key),
+        name,
+        imageSrc: image,
+        price,
+        originalPrice,
+        discount,
+        currency: String(row.currency ?? "USD").toUpperCase(),
+        store: String(row.store_name ?? row.provider ?? "Store"),
+        storeSlug: String(row.provider ?? "").toLowerCase(),
+        rating: 0,
+        reviews: 0,
+        category: String((row as any).category_slug ?? "general"),
+        updatedMins,
+        affiliateUrl: destination,
+      } as TrendingDealCard);
+      if (out.length >= limit) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function fillDealSection(existing: TrendingDealCard[], fallback: TrendingDealCard[], minCount: number, prefix: string): TrendingDealCard[] {
+  const out = [...existing];
+  const seen = new Set(out.map((d) => String(d.productId ?? d.id ?? d.name).toLowerCase()));
+  for (const item of fallback) {
+    if (out.length >= minCount) break;
+    const key = String(item.productId ?? item.id ?? item.name).toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...item, id: `${prefix}-fill-${out.length}-${item.id}` });
+  }
+  return out;
+}
 function couponToCard(coupon: Awaited<ReturnType<typeof fetchTopCoupons>>["data"][number]): TopCouponCard {
   const store = coupon.store;
   const localLogoSrc = hasOfficialStoreLogo(store?.slug)
@@ -126,14 +197,41 @@ export type HomepageSectionProducts = {
   editorsPicks: TrendingDealCard[];
 };
 
-/** Product grids below Trending Deals / Top Coupons — live multi-marketplace search. */
+/** Product grids below Trending Deals / Top Coupons ? live multi-marketplace search. */
 export async function getHomepageSectionProducts(): Promise<HomepageSectionProducts> {
-  return getIntegratedSectionProducts();
+  let sections: HomepageSectionProducts = { flash: [], priceDrops: [], newArrivals: [], topRated: [], editorsPicks: [] };
+  try {
+    sections = await getIntegratedSectionProducts();
+  } catch {
+    sections = { flash: [], priceDrops: [], newArrivals: [], topRated: [], editorsPicks: [] };
+  }
+
+  const needFallback = [sections.flash, sections.priceDrops, sections.newArrivals].some((list) => (list?.length ?? 0) < 8);
+  const fallback = needFallback ? await getDbFallbackDeals(48) : [];
+  const byDiscount = [...fallback].sort((a, b) => b.discount - a.discount || a.price - b.price);
+  const byNewest = [...fallback].sort((a, b) => a.updatedMins - b.updatedMins || b.discount - a.discount);
+  const byPrice = [...fallback].sort((a, b) => a.price - b.price || b.discount - a.discount);
+
+  return {
+    flash: fillDealSection(sections.flash ?? [], byDiscount, 8, "flash"),
+    priceDrops: fillDealSection(sections.priceDrops ?? [], byDiscount.length ? byDiscount : byPrice, 8, "drop"),
+    newArrivals: fillDealSection(sections.newArrivals ?? [], byNewest.length ? byNewest : byDiscount, 8, "new"),
+    topRated: fillDealSection(sections.topRated ?? [], byDiscount, 8, "rated"),
+    editorsPicks: fillDealSection(sections.editorsPicks ?? [], byDiscount, 8, "pick"),
+  };
 }
 
-/** Homepage trending deals — live multi-marketplace search. */
+/** Homepage trending deals ? live multi-marketplace search. */
 export async function getTrendingDeals(limit = 4): Promise<TrendingDealCard[]> {
-  return getIntegratedTrendingDeals(limit);
+  try {
+    const deals = await getIntegratedTrendingDeals(limit);
+    if (deals.length >= Math.min(limit, 4)) return deals.slice(0, limit);
+    const fallback = await getDbFallbackDeals(Math.max(limit, 8));
+    return fillDealSection(deals, fallback.sort((a, b) => b.discount - a.discount || a.price - b.price), limit, "trend").slice(0, limit);
+  } catch {
+    const fallback = await getDbFallbackDeals(Math.max(limit, 8));
+    return fallback.slice(0, limit);
+  }
 }
 
 /** Top coupons for homepage. */
@@ -161,51 +259,73 @@ export async function getCouponsForPage() {
   return data.map(couponToCard);
 }
 
-/** Hero orbit — live marketplace products (empty slots when APIs have no data). */
+/** Hero orbit ? live marketplace products (never broken placeholders). */
 export async function getHeroFloatingProducts(): Promise<FloatingProductCard[]> {
-  const deals = await getTrendingDeals(4);
-  const positions = HERO_ORBIT_POSITIONS;
+  let deals: TrendingDealCard[] = [];
+  try {
+    deals = await getTrendingDeals(8);
+  } catch {
+    deals = [];
+  }
 
-  return Promise.all(
-    positions.map(async (position, index) => {
-      const deal = deals[index];
-      if (!deal) {
-        return {
-          imageSrc: normalizeProductImageUrl(null),
-          discount: "",
-          price: "",
-          original: "",
-          position,
-        };
-      }
-      const dealWithUrls = deal as TrendingDealCard & {
-        productUrl?: string | null;
-        product_url?: string | null;
-        affiliate_url?: string | null;
-        url?: string | null;
-      };
-      const destinationUrl =
-        dealWithUrls.productUrl?.trim() ||
-        dealWithUrls.product_url?.trim() ||
-        deal.affiliateUrl?.trim() ||
-        dealWithUrls.affiliate_url?.trim() ||
-        dealWithUrls.url?.trim();
-      const external = Boolean(destinationUrl && isValidProductDestinationUrl(destinationUrl));
-      const href = external
-        ? destinationUrl || ""
-        : `/search?q=${encodeURIComponent(deal.name)}`;
-      return {
-        imageSrc: deal.imageSrc,
-        discount: deal.discount > 0 ? `-${Math.round(deal.discount)}%` : "",
-        price: formatCurrency(deal.price, deal.currency),
-        original: formatCurrency(deal.originalPrice, deal.currency),
-        position,
-        href,
-        external,
-        label: `View ${deal.name} from ${deal.store}`,
-      };
-    }),
-  );
+  const isUsableHeroDeal = (deal: TrendingDealCard) => {
+    const image = normalizeProductImageUrl(deal.imageSrc);
+    return deal.price > 0 && isUsableRemoteProductImageUrl(image);
+  };
+
+  if (deals.filter(isUsableHeroDeal).length < 4) {
+    try {
+      const sections = await getHomepageSectionProducts();
+      const pool = [
+        ...deals,
+        ...sections.flash,
+        ...sections.priceDrops,
+        ...sections.newArrivals,
+        ...sections.topRated,
+        ...sections.editorsPicks,
+      ];
+      const seen = new Set<string>();
+      deals = pool.filter((d) => {
+        const key = String(d.productId ?? d.id ?? d.name ?? "");
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return isUsableHeroDeal(d);
+      });
+    } catch {
+      // keep existing deals
+    }
+  }
+
+  const usable = deals.filter(isUsableHeroDeal).slice(0, 4);
+  return usable.map((deal, index) => {
+    const position = HERO_ORBIT_POSITIONS[index];
+    const dealWithUrls = deal as TrendingDealCard & {
+      productUrl?: string | null;
+      product_url?: string | null;
+      affiliate_url?: string | null;
+      url?: string | null;
+    };
+    const destinationUrl =
+      dealWithUrls.productUrl?.trim() ||
+      dealWithUrls.product_url?.trim() ||
+      deal.affiliateUrl?.trim() ||
+      dealWithUrls.affiliate_url?.trim() ||
+      dealWithUrls.url?.trim();
+    const external = Boolean(destinationUrl && isValidProductDestinationUrl(destinationUrl));
+    const href = external
+      ? destinationUrl || ""
+      : `/search?q=${encodeURIComponent(deal.name)}`;
+    return {
+      imageSrc: normalizeProductImageUrl(deal.imageSrc),
+      discount: deal.discount > 0 ? `-${Math.round(deal.discount)}%` : "",
+      price: formatCurrency(deal.price, deal.currency),
+      original: deal.originalPrice > deal.price ? formatCurrency(deal.originalPrice, deal.currency) : "",
+      position,
+      href,
+      external,
+      label: `View ${deal.name} from ${deal.store}`,
+    };
+  });
 }
 
 /** Category grid from Supabase. */
