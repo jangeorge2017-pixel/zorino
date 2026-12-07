@@ -8,6 +8,7 @@ import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
 import ListingProductCard from "@/components/ListingProductCard";
+import NotifyAvailabilityCard from "@/components/NotifyAvailabilityCard";
 import { PageHeader, PageLayout } from "@/components/pages";
 import type { SearchResultItem } from "@/lib/data/homepage";
 import type { SearchPageResult } from "@/lib/search/engine";
@@ -410,6 +411,7 @@ export default function SearchPageClient({
                   shortly or broaden your keywords.
                 </p>
               ) : null}
+              <NotifyAvailabilityCard query={searchQuery.trim() || initialQuery} className="mt-6 max-w-xl mx-auto text-left" />
             </div>
           ) : (
             <>

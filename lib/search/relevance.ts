@@ -463,6 +463,9 @@ export const ARABIC_ACCESSORY_TERMS: readonly string[] = [
   "حافظه",
   "حمايه",
   "حمايه شاشه",
+  "اسكرينه",
+  "اسكرين",
+  "سكرين",
   "واقي",
   "زجاج",
   "زجاج مقوي",
@@ -479,6 +482,9 @@ export const ARABIC_ACCESSORY_TERMS: readonly string[] = [
   "فلم",
   "ستكر",
   "لاصق",
+  "بطاريه",
+  "قطع غيار",
+  "بديل",
 ];
 
 /**

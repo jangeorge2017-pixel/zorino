@@ -9,6 +9,7 @@ import ComparePageHero from "@/components/compare/ComparePageHero";
 import ComparePageSection from "@/components/compare/ComparePageSection";
 import CompareProductCard from "@/components/compare/CompareProductCard";
 import { buildCompareSections } from "@/components/compare/compare-sections";
+import NotifyAvailabilityCard from "@/components/NotifyAvailabilityCard";
 import PageIdentityCta from "@/components/page-identity/PageIdentityCta";
 import { PageEmptyState, PageFilterBar, PageLayout } from "@/components/pages";
 import type { CompareProductResult } from "@/services/compare";
@@ -79,6 +80,11 @@ export default function ComparePageClient({
   // A targeted query is already a single product compared across stores — never
   // re-bucket it into generic "Best Savings" / "Lowest Prices" catalogue rails.
   const showCuratedSections = !isTargeted && quickFilter === "all" && sortBy === "savings";
+  const primaryCompare = isTargeted ? filtered.slice(0, 1) : filtered;
+  const similarCompare =
+    isTargeted && filtered.length > 1 && (filtered[0]?.providerCount ?? 0) < 3
+      ? filtered.slice(1)
+      : [];
 
   return (
     <PageLayout>
@@ -154,6 +160,7 @@ export default function ComparePageClient({
                 router.push("/products");
               }}
             />
+            {targetedQuery ? <NotifyAvailabilityCard query={targetedQuery} className="mt-6" /> : null}
             <div className="zor-compare-page__suggestions">
               <p className="zor-compare-page__suggestions-title">
                 {t("emptySuggestionsTitle")}
@@ -179,12 +186,31 @@ export default function ComparePageClient({
           </div>
         ) : (
           <div className="zor-compare-page__stack">
-            {filtered.map((item) => (
+            {primaryCompare.map((item) => (
               <CompareProductCard key={item.product.id} item={item} />
             ))}
+            {similarCompare.length > 0 ? (
+              <section className="zor-compare-page__section" aria-label={t("similarModelsTitle")}> 
+                <header className="zor-compare-page__section-head">
+                  <div className="zor-compare-page__section-title-wrap">
+                    <div>
+                      <h2 className="zor-compare-page__section-title">{t("similarModelsTitle")}</h2>
+                      <p className="zor-compare-page__section-subtitle">{t("similarModelsSubtitle")}</p>
+                    </div>
+                  </div>
+                  <span className="zor-compare-page__section-count">{t("productsCount", { count: similarCompare.length })}</span>
+                </header>
+                <div className="zor-compare-page__stack zor-compare-page__section-stack">
+                  {similarCompare.map((item) => (
+                    <CompareProductCard key={`similar-${item.product.id}`} item={item} />
+                  ))}
+                </div>
+              </section>
+            ) : null}
           </div>
         )}
 
+        {isTargeted && targetedQuery ? <NotifyAvailabilityCard query={targetedQuery} className="mt-6" /> : null}
         <PageIdentityCta
           block="zor-compare-page"
           title={t("ctaTitle")}

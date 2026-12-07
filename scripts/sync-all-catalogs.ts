@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+﻿import { mkdirSync, writeFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import type { ProductionProviderId } from "@/lib/integration/constants";
 import { createCronBudget } from "@/lib/cron/budget";
@@ -132,7 +132,15 @@ async function main(): Promise<void> {
 
   const flushAndExit = async (): Promise<void> => {
     summary.timedOut = true;
-    summary.finishedAt = new Date().toISOString();
+    try {
+    const { spawnSync } = await import("node:child_process");
+    const r = spawnSync(process.execPath, ["scripts/notify-product-alerts.mjs"], { stdio: "inherit", env: process.env });
+    summary.productAlerts = { status: r.status ?? 0 };
+  } catch (error) {
+    summary.productAlerts = { error: error instanceof Error ? error.message : String(error) };
+    console.warn("[sync-all-catalogs] product alert matcher failed:", error);
+  }
+  summary.finishedAt = new Date().toISOString();
     writeSummary();
     const forceExitTimer = setTimeout(() => {
       console.warn("[sync-all-catalogs] cache bump exceeded hard limit; exiting");
@@ -207,6 +215,14 @@ async function main(): Promise<void> {
   await Promise.all(
     Array.from({ length: Math.min(storeConcurrency, STORE_IDS.length) }, () => runNextStore()),
   );
+  try {
+    const { spawnSync } = await import("node:child_process");
+    const r = spawnSync(process.execPath, ["scripts/notify-product-alerts.mjs"], { stdio: "inherit", env: process.env });
+    summary.productAlerts = { status: r.status ?? 0 };
+  } catch (error) {
+    summary.productAlerts = { error: error instanceof Error ? error.message : String(error) };
+    console.warn("[sync-all-catalogs] product alert matcher failed:", error);
+  }
   summary.finishedAt = new Date().toISOString();
 
   clearTimeout(safetyTimer);
@@ -219,3 +235,4 @@ main().catch((error) => {
   console.error("[sync-all-catalogs] fatal:", error);
   process.exitCode = 1;
 });
+

@@ -534,7 +534,7 @@
     "sectionGlobalTitle": "تغطية عالمية",
     "sectionGlobalSubtitle": "أسواق تشحن حول العالم."
   },
-"search": {
+  "search": {
     "title": "نتائج البحث",
     "subtitle": "عرض النتائج لـ",
     "noResults": "لم يتم العثور على نتائج لـ",
@@ -669,7 +669,16 @@
     "statStoreOffers": "عروض المتاجر",
     "statAvgSavings": "متوسط التوفير",
     "statBestDeal": "أفضل عرض",
-    "upToAmount": "حتى {amount}"
+    "upToAmount": "حتى {amount}",
+    "similarModelsTitle": "موديلات مشابهة في متاجر أخرى",
+    "similarModelsSubtitle": "بدائل قريبة متوفرة في متاجر أكثر",
+    "notifyAvailabilityTitle": "أبلغني عند توفر المنتج",
+    "notifyAvailabilitySubtitle": "سنرسل لك بريدًا عند مزامنة منتجات مطابقة مع السعر والمتجر والصورة والرابط المباشر.",
+    "notifyAvailabilityCta": "أبلغني",
+    "notifyAvailabilitySuccess": "تم حفظ التنبيه! ستصلك تفاصيل المنتج كاملة مع السعر والصورة ورابط المتجر بمجرد توفره.",
+    "notifyAvailabilityError": "تعذر حفظ التنبيه. حاول مرة أخرى.",
+    "notifyAvailabilityEmail": "البريد الإلكتروني",
+    "notifyAvailabilityInvalid": "أدخل بريدًا إلكترونيًا صحيحًا."
   },
   "blog": {
     "title": "مدونة",

@@ -608,3 +608,6 @@
   .zor-compare-page__cta-actions { flex-direction: column; width: 100%; }
   .zor-compare-page__cta-actions .zor-btn { width: 100%; }
 }
+
+
+.zor-notify-availability{margin:16px 0 0;padding:16px;border:1px solid rgba(255,255,255,.12);border-radius:16px;background:rgba(255,255,255,.03);display:grid;gap:12px}.zor-notify-availability__title{margin:0;font-size:1rem;font-weight:700}.zor-notify-availability__subtitle{margin:6px 0 0;color:rgba(255,255,255,.72);font-size:.92rem;line-height:1.5}.zor-notify-availability__form{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end}.zor-notify-availability__message{margin:0;font-size:.9rem}.zor-notify-availability__message.is-ok{color:#86efac}.zor-notify-availability__message.is-error{color:#fca5a5}@media (max-width:640px){.zor-notify-availability__form{grid-template-columns:1fr}}

@@ -669,7 +669,16 @@
     "statStoreOffers": "Store offers",
     "statAvgSavings": "Avg. savings",
     "statBestDeal": "Best deal",
-    "upToAmount": "Up to {amount}"
+    "upToAmount": "Up to {amount}",
+    "similarModelsTitle": "Similar models across other stores",
+    "similarModelsSubtitle": "Close alternatives available from more stores",
+    "notifyAvailabilityTitle": "Notify Me When Available",
+    "notifyAvailabilitySubtitle": "We'll email you when matching products are synced, with price, store, image, and a direct link.",
+    "notifyAvailabilityCta": "Notify Me",
+    "notifyAvailabilitySuccess": "Alert saved! You will receive full product details, price, image & store link as soon as it arrives.",
+    "notifyAvailabilityError": "Could not save alert. Please try again.",
+    "notifyAvailabilityEmail": "Email address",
+    "notifyAvailabilityInvalid": "Enter a valid email address."
   },
   "blog": {
     "title": "Blog",

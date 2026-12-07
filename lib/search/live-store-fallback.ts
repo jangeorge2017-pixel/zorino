@@ -29,6 +29,7 @@ export const LIVE_MULTI_STORE_MIN_STORES = 4;
 export const LIVE_PROVIDER_TIMEOUT_MS = 4_500;
 
 export const LIVE_FALLBACK_PROVIDER_IDS: readonly SearchProviderId[] = [
+  "amazon",
   "amazon-eg",
   "noon",
   "jumia",
@@ -43,6 +44,7 @@ const FALLBACK_PER_PROVIDER_LIMIT = 12;
 const FALLBACK_MAX_ITEMS = 48;
 
 const STORE_WEBSITES: Partial<Record<ProductionProviderId, string>> = {
+  amazon: "https://www.amazon.com",
   "amazon-eg": "https://www.amazon.eg",
   aliexpress: "https://www.aliexpress.com",
   btech: "https://btech.com",
