@@ -7,8 +7,8 @@ export const maxDuration = 60;
 const MAX_QUERY_LENGTH = 120;
 const MAX_COMPARE_GROUPS = 4;
 const DEFAULT_COMPARE_GROUPS = 3;
-const COMPARE_API_CACHE_TTL_MS = 10 * 60_000;
-const COMPARE_API_CACHE_MAX_ENTRIES = 30;
+const COMPARE_API_CACHE_TTL_MS = 5 * 60_000;
+const COMPARE_API_CACHE_MAX_ENTRIES = 25;
 
 type SlimOffer = {
   id: string;

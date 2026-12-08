@@ -135,7 +135,7 @@ function priceRatioOk(basePrice: number, candidatePrice: number): boolean {
 }
 
 function conditionKey(title: string): "new" | "used" | "refurbished" {
-  const condition = classifyListingCondition(title).condition;
+  const condition = classifyListingCondition(title);
   if (condition === "used") return "used";
   if (condition === "refurbished") return "refurbished";
   return "new";
@@ -265,6 +265,83 @@ export function buildCoreQuery(name: string): string {
 
   if (kept.length === 0) return name;
   return kept.join(" ");
+}
+
+const COMPARE_NOISE_PATTERNS: readonly RegExp[] = [
+  /\b(?:official|local|international|global|manufacturer)\s+warranty\b/giu,
+  /\b(?:1|2|3|one|two|three)[\s-]*(?:year|yr)\s+warranty\b/giu,
+  /\b(?:with|includes?)\s+(?:official\s+)?warranty\b/giu,
+  /\b(?:fully\s+)?unlocked\b/giu,
+  /\b(?:dual|single)\s+sim\b/giu,
+  /\b(?:brand\s+)?new\b/giu,
+  /\b(?:sealed|open\s+box|used|refurbished|renewed|pre-?owned)\b/giu,
+  /\b(?:free\s+shipping|fast\s+delivery|best\s+price|hot\s+sale|limited\s+offer)\b/giu,
+  /\b(?:black|white|silver|gold|titanium|gray|grey|red|blue|green|purple|pink|beige|graphite|midnight|starlight|natural|desert|lavender|navy|space\s+gray)\b/giu,
+  /(?:^|[^\p{L}])ضمان(?:\s+(?:محلي|دولي|رسمي|المصنع))?(?=$|[^\p{L}])/gu,
+  /(?:^|[^\p{L}])(?:أسود|اسود|أبيض|ابيض|فضي|ذهبي|رمادي|تيتانيوم|أزرق|ازرق|أحمر|احمر|أخضر|اخضر|بنفسجي|وردي|بيج)(?=$|[^\p{L}])/gu,
+  /(?:^|[^\p{L}])هيدروليك(?:\s+بالذكاء\s+(?:الاصطناعي|الإصطناعي))?(?=$|[^\p{L}])/gu,
+  /(?:^|[^\p{L}])بالذكاء\s+(?:الاصطناعي|الإصطناعي)(?=$|[^\p{L}])/gu,
+];
+
+/**
+ * Derive the clean brand + core model/capacity query used for cross-store
+ * comparison. Seller SKUs, colour names, condition/warranty phrases and
+ * marketing tails are removed before the core tokens are extracted.
+ */
+export function cleanCompareQuery(name: string): string {
+  let cleaned = name;
+  for (const pattern of COMPARE_NOISE_PATTERNS) {
+    cleaned = cleaned.replace(pattern, " ");
+  }
+  // Retailer SKU suffixes such as "mxwn3zd/a", "hm10ts" or "model: abc1234".
+  cleaned = cleaned
+    .replace(/\b(?:sku|model|mpn|upc|ean)\s*[:#]?\s*[\p{L}\p{N}-]+/giu, " ")
+    .replace(/\b[\p{L}]{2,}\d{2,}[\p{L}]{2,}\b/giu, " ")
+    .replace(/\b[\p{L}\p{N}]{3,}\/[\p{L}\p{N}]{2,}\b/giu, " ");
+
+  const core = buildCoreQuery(cleaned);
+  const fingerprint = buildFingerprintQuery(cleaned);
+  return core || fingerprint || name.trim();
+}
+
+const COMPARE_CORE_TYPE_QUERY: Readonly<Record<string, string>> = {
+  "washing-machine": "washing machine",
+  dryer: "dryer",
+  dishwasher: "dishwasher",
+  refrigerator: "refrigerator",
+  freezer: "freezer",
+  "air-conditioner": "air conditioner",
+  microwave: "microwave",
+  oven: "oven",
+  "air-fryer": "air fryer",
+  vacuum: "vacuum cleaner",
+  blender: "blender",
+  kettle: "kettle",
+  toaster: "toaster",
+  fan: "fan",
+  heater: "heater",
+  "water-heater": "water heater",
+  tv: "television",
+  monitor: "monitor",
+  phone: "smartphone",
+  tablet: "tablet",
+  laptop: "laptop",
+  headphones: "headphones",
+  smartwatch: "smartwatch",
+  camera: "camera",
+  console: "console",
+  printer: "printer",
+};
+
+function buildTierTwoCompareQuery(
+  fingerprint: ReturnType<typeof extractProductFingerprint>,
+): string {
+  const parts: string[] = [];
+  if (fingerprint.brand) parts.push(fingerprint.brand);
+  if (fingerprint.coreType) {
+    parts.push(COMPARE_CORE_TYPE_QUERY[fingerprint.coreType] ?? fingerprint.coreType.replace(/-/g, " "));
+  }
+  return parts.filter(Boolean).join(" ").trim();
 }
 
 function offerFromSearchItem(item: SearchResultItem, baseProductId: string): CompareOffer {
@@ -560,7 +637,7 @@ function compareRowToItem(row: CompareDbRow): SearchResultItem | null {
     inStock: true,
     category: "general",
     currency: String(row.currency ?? "USD").toUpperCase(),
-    countryCode: row.country_code ? String(row.country_code).toUpperCase() : null,
+    countryCode: row.country_code ? String(row.country_code).toUpperCase() : undefined,
     affiliateUrl,
     productCard: {
       id: `${storeSlug}-${productId}`,
@@ -570,8 +647,8 @@ function compareRowToItem(row: CompareDbRow): SearchResultItem | null {
       image_url: imageUrl,
       product_url: affiliateUrl,
       store_name: store,
+      store_badge: store.slice(0, 2).toUpperCase(),
       provider: storeSlug,
-      is_active: true,
     },
   };
 }
@@ -589,7 +666,7 @@ async function loadCompareRowsFromDatabase(query: string, limit: number): Promis
     .or(orFilter)
     .like("image_url", "https://%")
     .gt("lowest_price", 0)
-    .limit(Math.max(limit, 60));
+    .limit(Math.max(limit, 120));
 
   const { data, error } = await req;
   if (error || !Array.isArray(data)) return [];
@@ -599,15 +676,14 @@ async function loadCompareRowsFromDatabase(query: string, limit: number): Promis
   for (const row of data as CompareDbRow[]) {
     const item = compareRowToItem(row);
     if (!item) continue;
-    if (!titleHasAllCompareTokens(item.name, tokens)) continue;
+    if (tokens.length > 0 && !titleHasAllCompareTokens(item.name, tokens)) continue;
     if (!isValidProductDestinationUrl(item.affiliateUrl)) continue;
     const key = `${item.storeSlug}|${normalizeText(item.name)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(item);
-    if (out.length >= limit) break;
   }
-  return out;
+  return out.slice(0, Math.max(limit, 120));
 }
 
 export async function collectMatchingListingsAcrossStores(
@@ -718,8 +794,8 @@ function summarizeCompareGroup(
   };
 }
 
-const COMPARE_QUERY_CACHE_TTL_MS = 10 * 60_000;
-const COMPARE_QUERY_CACHE_MAX_ENTRIES = 30;
+const COMPARE_QUERY_CACHE_TTL_MS = 5 * 60_000;
+const COMPARE_QUERY_CACHE_MAX_ENTRIES = 25;
 
 type CompareQueryCacheEntry = {
   results: CompareProductResult[];
@@ -767,10 +843,28 @@ export async function compareProductsForQuery(
   const cached = readCompareQueryCache(cacheKey);
   if (cached) return cached;
 
-  const searchQuery = target;
-  const candidates = await collectMatchingListingsAcrossStores(searchQuery, 60);
-  const tokens = compareTokens(searchQuery);
+  const searchQuery = cleanCompareQuery(target) || target;
+  const primaryCandidates = await collectMatchingListingsAcrossStores(searchQuery, 60);
   const targetFingerprint = extractProductFingerprint(searchQuery);
+  const fallbackQuery = buildTierTwoCompareQuery(targetFingerprint);
+  const distinctStoresBeforeFallback = new Set(
+    primaryCandidates.map((item) => item.storeSlug || item.store).filter(Boolean),
+  ).size;
+
+  let candidates = primaryCandidates;
+  let fallbackTokens: string[] = [];
+  if (distinctStoresBeforeFallback < 3 && fallbackQuery && fallbackQuery !== searchQuery) {
+    const fallbackCandidates = await collectMatchingListingsAcrossStores(fallbackQuery, 60);
+    const merged = new Map<string, SearchResultItem>();
+    for (const item of [...primaryCandidates, ...fallbackCandidates]) {
+      const key = `${item.storeSlug || item.store}|${normalizeText(item.name)}`;
+      if (!merged.has(key)) merged.set(key, item);
+    }
+    candidates = [...merged.values()];
+    fallbackTokens = compareTokens(fallbackQuery);
+  }
+
+  const tokens = compareTokens(searchQuery);
   const useFingerprintGroups = Boolean(
     targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
   );
@@ -786,7 +880,10 @@ export async function compareProductsForQuery(
 
   const groups = new Map<string, SearchResultItem[]>();
   for (const item of candidates) {
-    if (!titleHasAllCompareTokens(item.name, tokens)) continue;
+    const matchesPrimary = titleHasAllCompareTokens(item.name, tokens);
+    const matchesFallback =
+      fallbackTokens.length > 0 && titleHasAllCompareTokens(item.name, fallbackTokens);
+    if (!matchesPrimary && !matchesFallback) continue;
     const key = candidateGroupKey(item);
     if (!key) continue;
     const group = groups.get(key);

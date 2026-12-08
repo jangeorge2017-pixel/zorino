@@ -23,6 +23,8 @@ const REQUIRED_SCOPES = [
   "advcampaigns_for_website",
   "websites",
   "deeplink_generator",
+  "coupons",
+  "coupons_for_website",
 ].join(" ");
 
 type TokenResponse = {

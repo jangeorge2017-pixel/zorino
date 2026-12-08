@@ -20,8 +20,10 @@ export async function POST(req: NextRequest) {
     const country = String(body.country ?? "").trim().toUpperCase() || detectCountryFromHeaders(req) || "EG";
     const supabase = createSupabaseServiceClient();
     if (!supabase) return NextResponse.json({ ok: false, error: "storage_unavailable" }, { status: 503 });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
 
-    const { data: existing } = await supabase
+    const { data: existing } = await db
       .from("product_alerts")
       .select("id")
       .eq("normalized_query", normalizedQuery)
@@ -32,7 +34,7 @@ export async function POST(req: NextRequest) {
 
     if (existing?.id) return NextResponse.json({ ok: true, duplicate: true });
 
-    const { error } = await supabase.from("product_alerts").insert({
+    const { error } = await db.from("product_alerts").insert({
       query,
       normalized_query: normalizedQuery,
       email,

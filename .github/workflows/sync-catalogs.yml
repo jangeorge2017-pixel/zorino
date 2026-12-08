@@ -102,15 +102,17 @@ jobs:
           mkdir -p logs
           npx tsx scripts/sync-admitad-all.ts 2>&1 | tee logs/admitad-full-sweep.log
 
-      - name: Sync verified Admitad coupons
+      - name: Sync Admitad coupons from API
         continue-on-error: true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ADMITAD_CLIENT_ID: ${{ secrets.ADMITAD_CLIENT_ID }}
+          ADMITAD_CLIENT_SECRET: ${{ secrets.ADMITAD_CLIENT_SECRET }}
         run: |
           mkdir -p logs
-          npm run import:admitted 2>&1 | tee logs/coupons-admitad.log
+          npx tsx scripts/sync-admitad-coupons.ts --batch-size=100 2>&1 | tee logs/coupons-admitad.log
 
       - name: Sync verified AliExpress coupons
         continue-on-error: true

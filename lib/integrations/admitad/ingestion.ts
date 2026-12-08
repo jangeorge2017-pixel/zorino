@@ -342,6 +342,7 @@ import { saveCatalogItemsAs } from "@/lib/integration/catalog-saver";
 async function saveCatalogItems(items: NormalizedCatalogItem[]): Promise<number> {
   return saveCatalogItemsAs(items, {
     providerId: ADMITAD_PROVIDER_ID,
+    batchSize: 100,
     store: {
       slug: "admitad",
       name: "Admitad (Alibaba)",

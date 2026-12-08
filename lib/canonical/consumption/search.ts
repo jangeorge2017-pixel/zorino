@@ -55,9 +55,9 @@ import { isWebSupabaseOnly } from "@/lib/sync/config";
 
 const SURFACE = "search" as const;
 
-const CACHE_TTL_MS = 2 * 60 * 1000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
 const PROVIDER_FETCH_TIMEOUT_MS = 8_000;
-const CANONICAL_SEARCH_CACHE_MAX_ENTRIES = 50;
+const CANONICAL_SEARCH_CACHE_MAX_ENTRIES = 25;
 const canSearchCache = new Map<string, { items: SearchResultItem[]; expiresAt: number }>();
 
 function setCanonicalSearchCache(

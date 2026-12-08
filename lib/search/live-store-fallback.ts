@@ -24,6 +24,7 @@ import {
   storeRoundRobinKey,
   toProductCard,
 } from "@/lib/search/types";
+import { isWebSupabaseOnly } from "@/lib/sync/config";
 
 export const LIVE_MULTI_STORE_MIN_STORES = 4;
 export const LIVE_PROVIDER_TIMEOUT_MS = 4_500;
@@ -358,6 +359,7 @@ export async function fetchLiveMultiStoreFallback(
   query: string,
   options?: { originalQuery?: string; maxItems?: number },
 ): Promise<LiveFallbackResult> {
+  if (isWebSupabaseOnly()) return { items: [], listings: [], providers: [] };
   const fallbackQuery = normalizeFallbackQuery(query);
   if (!fallbackQuery) return { items: [], listings: [], providers: [] };
 

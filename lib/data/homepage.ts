@@ -24,12 +24,7 @@ import {
 import { withFallbackCategories } from "@/lib/zorino-home/presentation";
 import { isSupportedCurrency, type CurrencyCode } from "@/lib/international/config";
 import { formatCurrency as formatCurrencyValue } from "@/lib/international/format";
-import {
-  countDistinctStores,
-  fetchLiveMultiStoreFallback,
-  LIVE_MULTI_STORE_MIN_STORES,
-  mergeFallbackSearchItems,
-} from "@/lib/search/live-store-fallback";
+/* Live storefront fallback disabled in web runtime to prevent OOM/scraping. */
 import type { ListingCondition, ProductCard } from "@/lib/search/types";
 import type {
   FloatingProductCard,
@@ -604,23 +599,6 @@ export async function getSearchResultsPage(
     wasTranslated,
     originalQuery || translatedOriginal || query.trim(),
   );
-
-  if (offset === 0 && countDistinctStores(page.items) < LIVE_MULTI_STORE_MIN_STORES) {
-    const fallback = await fetchLiveMultiStoreFallback(searchQuery, {
-      originalQuery: originalQuery || translatedOriginal || query.trim(),
-    });
-    if (fallback.items.length > 0) {
-      const items = mergeFallbackSearchItems(page.items, fallback.items);
-      const added = Math.max(0, items.length - page.items.length);
-      const total = Math.max(page.total, page.items.length) + added;
-      return {
-        ...page,
-        items,
-        total,
-        hasMore: offset + limit < total,
-      };
-    }
-  }
 
   return page;
 }

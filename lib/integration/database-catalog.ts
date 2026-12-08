@@ -1366,9 +1366,166 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
+const PER_STORE_SLICE_CACHE_TTL_MS = 5 * 60_000;
+const PER_STORE_SLICE_CACHE_MAX_ENTRIES = 25;
+const PER_STORE_PROVIDER_VARIANTS: Readonly<Record<string, readonly string[]>> = {
+  "amazon-eg": ["amazon-eg"],
+  noon: ["noon", "noon-eg"],
+  jumia: ["jumia", "jumia-eg"],
+  btech: ["btech", "b-tech"],
+  carrefour: ["carrefour", "carrefour-eg"],
+  raneen: ["raneen"],
+  aliexpress: ["aliexpress"],
+  ebay: ["ebay"],
+  amazon: ["amazon"],
+  shein: ["shein"],
+  admitad: ["admitad"],
+};
+
+type PerStoreSliceCacheEntry = {
+  slices: Map<string, SearchResultItem[]>;
+  expiresAt: number;
+};
+
+const perStoreSliceCache = new Map<string, PerStoreSliceCacheEntry>();
+
+function readPerStoreSliceCache(key: string): Map<string, SearchResultItem[]> | null {
+  const cached = perStoreSliceCache.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    perStoreSliceCache.delete(key);
+    return null;
+  }
+  perStoreSliceCache.delete(key);
+  perStoreSliceCache.set(key, cached);
+  return cached.slices;
+}
+
+function writePerStoreSliceCache(key: string, slices: Map<string, SearchResultItem[]>): void {
+  if (slices.size === 0) return;
+  perStoreSliceCache.delete(key);
+  perStoreSliceCache.set(key, {
+    slices,
+    expiresAt: Date.now() + PER_STORE_SLICE_CACHE_TTL_MS,
+  });
+  while (perStoreSliceCache.size > PER_STORE_SLICE_CACHE_MAX_ENTRIES) {
+    const oldest = perStoreSliceCache.keys().next().value;
+    if (oldest === undefined) break;
+    perStoreSliceCache.delete(oldest);
+  }
+}
+
+/** Test hook - clears the bounded per-store slice cache. */
+export function resetPerStoreSliceCacheForTests(): void {
+  perStoreSliceCache.clear();
+}
+
+/**
+ * Bounded per-store DB slices for the search API. Each provider is read in its
+ * own parallel query with the same strict title guard as the main DB pool, so
+ * one slow/empty merchant cannot starve the others and each contributes a
+ * small, deterministic slice. Results are cached as slim SearchResultItem
+ * arrays for 10 minutes (max 35 query entries).
+ */
+export async function getPerStoreSearchSlicesFromDatabase(
+  query: string,
+  providers: readonly string[],
+  perStoreLimit = 8,
+  timeoutMs = 1500,
+  originalQuery?: string,
+): Promise<Map<string, SearchResultItem[]>> {
+  const cleanProviders = [...new Set(providers.map((provider) => provider.trim()).filter(Boolean))];
+  if (cleanProviders.length === 0) return new Map();
+
+  const safeLimit = Math.max(1, Math.min(Math.floor(perStoreLimit), 20));
+  const cacheKey = [
+    getSearchCacheVersion(),
+    query.trim().toLowerCase(),
+    (originalQuery ?? "").trim().toLowerCase(),
+    String(safeLimit),
+    cleanProviders.join(","),
+  ].join("|");
+  const cached = readPerStoreSliceCache(cacheKey);
+  if (cached) return cached;
+
+  const load = async (): Promise<Map<string, SearchResultItem[]>> => {
+    const supabase = supabaseClientFactoryForTests
+      ? supabaseClientFactoryForTests()
+      : createSupabaseAnonClient();
+    if (!supabase) return new Map();
+
+    const groups = strictTitleTokenGroups(query, originalQuery);
+    const orFilter = strictCandidateFilterForGroups(groups);
+    const categoryIds = await categoryProductIdOrFilter(supabase, [query, originalQuery], safeLimit);
+    const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
+    if (!combinedOrFilter) return new Map();
+    const strictIntent = analyzeStrictIntent(query, originalQuery);
+
+    const entries = await Promise.all(
+      cleanProviders.map(async (provider): Promise<[string, SearchResultItem[]]> => {
+        const providerVariants = PER_STORE_PROVIDER_VARIANTS[provider] ?? [provider];
+        try {
+          const { data, error } = await withHttpsImageFilter(
+            db(supabase)
+              .from("lowest_prices_today")
+              .select(SEARCH_STORE_ROW_COLUMNS)
+              .in("provider", [...providerVariants])
+              .or(combinedOrFilter)
+              .in("country_code", [...CATALOG_COUNTRIES])
+              .in("currency", [...CATALOG_CURRENCIES])
+              .not("image_url", "is", null)
+              .neq("image_url", ""),
+          )
+            .order("discount_percent", { ascending: false })
+            .order("lowest_price", { ascending: true })
+            .order("id", { ascending: true })
+            .limit(safeLimit * 8);
+
+          if (error || !data?.length) return [provider, []] as const;
+
+          const seenProductIds = new Set<string>();
+          const usableRows = (data as LowestPriceRow[]).filter((row) => {
+            if (!row.product_name || !row.image_url) return false;
+            if (!isUsableRemoteProductImageUrl(row.image_url)) return false;
+            if (!hasUsableRowDestination(row)) return false;
+            if (seenProductIds.has(row.product_id)) return false;
+            seenProductIds.add(row.product_id);
+            return passesStrictTitle(row.product_name, strictIntent);
+          });
+          const rows = selectStrictTierRows(usableRows, groups).slice(0, safeLimit);
+          return [provider, rows.map((row) => rowToSearchResultItem(row))] as const;
+        } catch {
+          return [provider, []] as const;
+        }
+      }),
+    );
+
+    const slices = new Map<string, SearchResultItem[]>();
+    for (const [provider, items] of entries) {
+      if (items.length > 0) slices.set(provider, items);
+    }
+    return slices;
+  };
+
+  return new Promise<Map<string, SearchResultItem[]>>((resolve) => {
+    const timer = setTimeout(() => resolve(new Map()), Math.max(1, timeoutMs));
+    load().then(
+      (slices) => {
+        clearTimeout(timer);
+        writePerStoreSliceCache(cacheKey, slices);
+        resolve(slices);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(new Map());
+      },
+    );
+  });
+}
+
 const SEARCH_CANDIDATE_POOL_LIMIT = 80;
 const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60_000;
-const SEARCH_RESULT_CACHE_MAX_ENTRIES = 50;
+const SEARCH_RESULT_CACHE_MAX_ENTRIES = 25;
 
 type SearchResultCacheEntry = {
   items: SearchResultItem[];
@@ -1561,7 +1718,7 @@ export type DeviceDbLegOptions = {
 };
 
 const DEVICE_SEARCH_COUNT_CACHE_TTL_MS = 5 * 60_000;
-const DEVICE_SEARCH_COUNT_CACHE_MAX_ENTRIES = 50;
+const DEVICE_SEARCH_COUNT_CACHE_MAX_ENTRIES = 25;
 const deviceSearchCountCache = new Map<string, { count: number; expiresAt: number }>();
 
 function setDeviceSearchCountCache(

@@ -134,6 +134,33 @@ export type AdmitadFeedInfo = {
   advertiser_last_update?: string;
 };
 
+export type AdmitadCoupon = {
+  id: number | string;
+  name: string;
+  status?: string;
+  species?: string;
+  promocode?: string | null;
+  description?: string | null;
+  date_start?: string | null;
+  date_end?: string | null;
+  discount?: string | number | null;
+  currency?: string | null;
+  exclusive?: boolean | string | null;
+  gotolink?: string | null;
+  promolink?: string | null;
+  logo?: string | null;
+  image?: string | null;
+  types?: string | number | string[] | number[] | null;
+  categories?: string | Array<{ id?: number | string; name?: string }> | null;
+  regions?: string | string[] | null;
+  language?: string | null;
+  site?: string | null;
+  advcampaign_id?: number | string | null;
+  advcampaign_name?: string | null;
+  campaign_id?: number | string | null;
+  campaign?: { id?: number | string | null; name?: string | null } | null;
+};
+
 type PaginatedResponse<T> = {
   results: T[];
   _meta: { count: number; limit: number; offset: number };
@@ -242,6 +269,65 @@ export async function getCampaign(
     );
   }
   return apiGet<AdmitadCampaign>(`/advcampaigns/${campaignId}/`);
+}
+
+export async function listCoupons(
+  params: Record<string, string> = {},
+  signal?: AbortSignal,
+): Promise<AdmitadCoupon[]> {
+  const all: AdmitadCoupon[] = [];
+  let offset = 0;
+  const limit = 100;
+
+  for (;;) {
+    const data = await apiGet<PaginatedResponse<AdmitadCoupon>>(
+      "/coupons/",
+      {
+        ...params,
+        offset: String(offset),
+        limit: String(limit),
+      },
+      signal,
+    );
+    const results = data.results ?? [];
+    all.push(...results);
+    const count = data._meta?.count ?? all.length;
+    if (all.length >= count || results.length === 0) break;
+    offset += limit;
+  }
+
+  console.log(`[admitad-api] found ${all.length} coupons`);
+  return all;
+}
+
+export async function listCouponsForWebsite(
+  websiteId: number,
+  params: Record<string, string> = {},
+  signal?: AbortSignal,
+): Promise<AdmitadCoupon[]> {
+  const all: AdmitadCoupon[] = [];
+  let offset = 0;
+  const limit = 100;
+
+  for (;;) {
+    const data = await apiGet<PaginatedResponse<AdmitadCoupon>>(
+      `/coupons/website/${websiteId}/`,
+      {
+        ...params,
+        offset: String(offset),
+        limit: String(limit),
+      },
+      signal,
+    );
+    const results = data.results ?? [];
+    all.push(...results);
+    const count = data._meta?.count ?? all.length;
+    if (all.length >= count || results.length === 0) break;
+    offset += limit;
+  }
+
+  console.log(`[admitad-api] found ${all.length} coupons for website ${websiteId}`);
+  return all;
 }
 
 /**

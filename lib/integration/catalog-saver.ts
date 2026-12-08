@@ -18,7 +18,33 @@ type CatalogTargetStore = {
 export type CatalogSaveOptions = {
   providerId: string;
   store: CatalogTargetStore;
+  batchSize?: number;
 };
+
+async function withDbRetry<T extends { error: { message: string } | null }>(
+  label: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let lastResult: T | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const result = await fn();
+      if (!result.error) return result;
+      lastResult = result;
+      lastError = new Error(result.error.message);
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt < 3) {
+      const waitMs = 500 * 2 ** attempt;
+      console.warn(`[catalog-saver] ${label} failed; retrying in ${waitMs}ms`);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+  }
+  if (lastResult) return lastResult;
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
 
 async function resolveStoreId(
   db: { from: (table: string) => unknown },
@@ -146,7 +172,7 @@ export async function saveCatalogItemsAs(
 
   let saved = 0;
   let rejectedImages = 0;
-  const BATCH = 250;
+  const BATCH = Math.max(1, Math.min(500, Math.floor(opts.batchSize ?? 250)));
 
   for (let i = 0; i < items.length; i += BATCH) {
     const batch = items.slice(i, i + BATCH);
@@ -236,10 +262,16 @@ export async function saveCatalogItemsAs(
     }
 
     if (productRows.length > 0) {
-      const { data: upsertedProducts, error: prodErr } = await db
-        .from("products")
-        .upsert(productRows, { onConflict: "global_sku", ignoreDuplicates: false })
-        .select("id, global_sku");
+      const { data: upsertedProducts, error: prodErr } = await withDbRetry(
+        `product upsert (batch ${i})`,
+        () =>
+          Promise.resolve(
+            db
+              .from("products")
+              .upsert(productRows, { onConflict: "global_sku", ignoreDuplicates: false })
+              .select("id, global_sku"),
+          ),
+      );
 
       if (prodErr) {
         console.error(`[catalog-saver] product upsert error (batch ${i}): ${prodErr.message}`);
@@ -319,23 +351,35 @@ export async function saveCatalogItemsAs(
     }
 
     if (priceRows.length > 0) {
-      const { error: priceErr } = await db
-        .from("prices")
-        .upsert(priceRows, {
-          onConflict: "product_id,store_id,country_code,currency",
-          ignoreDuplicates: false,
-        });
+      const { error: priceErr } = await withDbRetry(
+        `price upsert (batch ${i})`,
+        () =>
+          Promise.resolve(
+            db
+              .from("prices")
+              .upsert(priceRows, {
+                onConflict: "product_id,store_id,country_code,currency",
+                ignoreDuplicates: false,
+              }),
+          ),
+      );
       if (priceErr) console.error(`[catalog-saver] price upsert error: ${priceErr.message}`);
     }
 
     if (lowestRows.length === 0) continue;
 
-    const { error: lowestErr } = await db
-      .from("lowest_prices_today")
-      .upsert(lowestRows, {
-        onConflict: "product_id,country_code,currency",
-        ignoreDuplicates: false,
-      });
+    const { error: lowestErr } = await withDbRetry(
+      `lowest_prices_today upsert (batch ${i})`,
+      () =>
+        Promise.resolve(
+          db
+            .from("lowest_prices_today")
+            .upsert(lowestRows, {
+              onConflict: "product_id,country_code,currency",
+              ignoreDuplicates: false,
+            }),
+        ),
+    );
     if (lowestErr) {
       console.error(`[catalog-saver] lowest_prices_today upsert error: ${lowestErr.message}`);
       continue;
