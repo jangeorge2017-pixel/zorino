@@ -28,7 +28,7 @@ export default async function ComparePage({
   // When a target product query is present, compare THAT exact product across
   // stores. Never fall back to the generic "Best Savings" catalogue — an empty
   // target result is shown as an empty comparison state instead.
-  const matched = query ? await compareProductsForQuery(query, 1) : [];
+  const matched = query ? await compareProductsForQuery(query, 6) : [];
   const products = query ? matched : await canonicalCompareProducts(6);
   return <ComparePageClient products={products} targetedQuery={query ?? null} />;
 }

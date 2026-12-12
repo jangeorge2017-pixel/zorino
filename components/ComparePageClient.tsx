@@ -81,10 +81,10 @@ export default function ComparePageClient({
   // re-bucket it into generic "Best Savings" / "Lowest Prices" catalogue rails.
   const showCuratedSections = !isTargeted && quickFilter === "all" && sortBy === "savings";
   const primaryCompare = isTargeted ? filtered.slice(0, 1) : filtered;
-  const similarCompare =
-    isTargeted && filtered.length > 1 && (filtered[0]?.providerCount ?? 0) < 3
-      ? filtered.slice(1)
-      : [];
+  // A targeted query returns every non-empty cluster (model family + currency +
+  // condition), ranked by store count then price. Show ALL of them — never hide
+  // lower-store clusters behind a providerCount gate.
+  const similarCompare = isTargeted && filtered.length > 1 ? filtered.slice(1) : [];
 
   return (
     <PageLayout>

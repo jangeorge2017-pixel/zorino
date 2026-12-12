@@ -53,8 +53,27 @@ const TYPE_RULES: Array<[RegExp, string]> = [
   [/ساعة|watch/u, "watch"],
 ];
 
+// Secondary specs that describe configuration/packaging, not the core model
+// identity. Two listings of the SAME handset ("8GB RAM, Dual SIM, 5G, Middle
+// East Version") must collapse to the identical model key, so these are
+// stripped before brand/model/capacity extraction. RAM is stripped FIRST so its
+// "8GB" can never be mistaken for the storage capacity of a "256GB" handset.
+const SECONDARY_SPEC_PATTERNS: readonly RegExp[] = [
+  /\b\d{1,3}\s*gb\s*(?:ram|memory)\b/giu,
+  /\b(?:ram|memory)\s*[:=]?\s*\d{1,3}\s*gb\b/giu,
+  /\b(?:single|dual|triple|quad)[\s-]*sim\b/giu,
+  /\bsim\s*(?:free|slot|tray|only)\b/giu,
+  /\b(?:5g|4g|lte|volte|5g\s*nr|wifi)\b/giu,
+  /\b(?:middle[\s-]*east|mena|uae|ksa|saudi|gcc|usa|us)\s*(?:version|edition|variant)\b/giu,
+  /\b(?:international|global|local|regional)\s*(?:version|edition|variant)?\b/giu,
+  /\b\d{1,2}\s*(?:year|yr|month|mo|week|wk|day)s?\s*(?:warranty|guarantee)\b/giu,
+  /\b(?:official|local|manufacturer|seller|shop)\s*(?:warranty|guarantee)\b/giu,
+];
+
 function clean(s: string): string {
-  return normalizeText(stripECommerceNoise(s))
+  let t = normalizeText(stripECommerceNoise(s));
+  for (const pattern of SECONDARY_SPEC_PATTERNS) t = t.replace(pattern, " ");
+  return t
     .replace(/[^\p{L}\p{N}\s.+-]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -81,9 +100,15 @@ export function extractModelKey(title: string): string {
   return "";
 }
 
-export function extractCapacityKey(title: string): string {
+export function extractCapacityKey(title: string, storageOnly = false): string {
   const t = clean(title);
-  const m = t.match(/\b(\d{1,4})\s*(tb|gb|mah|l|liter|litre|ltr|kg|inch|in|"|cm|w|watt)\b/iu);
+  // Storage devices (phones/tablets/laptops) only ever key on GB/TB. Other
+  // families (vacuum litres, TV inches, charger wattage) keep the wider unit
+  // set so their genuine capacity is not lost.
+  const re = storageOnly
+    ? /\b(\d{1,4})\s*(tb|gb)\b/iu
+    : /\b(\d{1,4})\s*(tb|gb|mah|l|liter|litre|ltr|kg|inch|in|"|cm|w|watt)\b/iu;
+  const m = t.match(re);
   if (!m) return "";
   const unitMap: Record<string, string> = { liter:"l", litre:"l", ltr:"l", inch:"in", '"':"in", watt:"w" };
   const unit = unitMap[m[2].toLowerCase()] || m[2].toLowerCase();
@@ -99,11 +124,34 @@ export function extractTypeKey(title: string): string {
 export function buildModelKey(title: string): string | null {
   const brand = extractBrandKey(title);
   const model = extractModelKey(title);
-  const capacity = extractCapacityKey(title);
+  // A model key must name a concrete model. A bare brand ("apple") or a bare
+  // product type ("refrigerator") is never a model identity — returning one
+  // would merge every Apple product into a single bogus comparison group.
+  if (!model) return null;
   const type = extractTypeKey(title);
-  const parts = [brand, model || type, capacity].filter(Boolean);
-  if (parts.length === 0) return null;
-  if (!brand && !model) return type || null;
+  const storageDevice =
+    /^(iphone|ipad|galaxy|macbook|airpods)/.test(model) ||
+    type === "tablet" ||
+    type === "laptop";
+  const capacity = extractCapacityKey(title, storageDevice);
+  const parts = [brand, model, capacity].filter(Boolean);
+  return parts.join("-").replace(/-+/g, "-");
+}
+
+/**
+ * Broader family key: brand + core model (or product type), WITHOUT storage /
+ * capacity. This is the fallback used when an exact storage-qualified key only
+ * has one store, so same-model variants ("iPhone 15 Pro Max" 128GB vs 256GB)
+ * can still be compared side by side.
+ */
+export function buildModelFamilyKey(title: string): string | null {
+  const brand = extractBrandKey(title);
+  const model = extractModelKey(title);
+  const type = extractTypeKey(title);
+  // Keep the type fallback for category-level comparison ("washing machine"),
+  // but never emit a bare brand with no model/type.
+  if (!model && !type) return null;
+  const parts = [brand, model || type].filter(Boolean);
   return parts.join("-").replace(/-+/g, "-");
 }
 

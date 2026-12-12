@@ -2,7 +2,11 @@ import type { CompareProductResult, CompareOffer } from "@/services/compare";
 import type { SearchResultItem } from "@/lib/data/homepage";
 import type { Product } from "@/lib/types/entities";
 import { searchProducts } from "@/lib/search/engine";
-import { buildModelKey, modelKeySimilarity } from "@/lib/search/model-key";
+import {
+  buildModelFamilyKey,
+  buildModelKey,
+  modelKeySimilarity,
+} from "@/lib/search/model-key";
 import { buildStore } from "@/lib/data/marketplace-product-detail";
 import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
 import {
@@ -15,11 +19,14 @@ import { translateSearchQuery } from "@/lib/search/query-translation";
 import {
   buildFingerprintQuery,
   extractProductFingerprint,
-  fingerprintGroupKeyForTarget,
   matchProductFingerprint,
 } from "@/lib/search/product-fingerprint";
 import { analyzeSearchQueryIntent } from "@/lib/search/query-intent";
-import { hasAccessoryTerm, hasHandsetAccessoryTerm } from "@/lib/search/accessory-exclusion";
+import {
+  hasAccessoryTerm,
+  hasHandsetAccessoryTerm,
+  passesStrictDeviceGuard,
+} from "@/lib/search/accessory-exclusion";
 import { isRepairOrPartsListing } from "@/lib/search/relevance";
 import { classifyListingCondition } from "@/lib/search/condition-diversity";
 import {
@@ -111,6 +118,30 @@ function isAccessoryOrPartTitle(title: string, query: string): boolean {
   return intent.family === "phone" ? hasHandsetAccessoryTerm(title) : hasAccessoryTerm(title);
 }
 
+// Extra, compare-only accessory detection. `hasHandsetAccessoryTerm` covers the
+// common cases (case/cover/cable/charger/glass/protector…), but marketplace
+// titles also smuggle accessories through as "Gaming Controller", "Frosted
+// Shield", "Magnetic MagSafe", "Back Sticker", etc. A device comparison must
+// never list those as offers, so reject them here as well.
+const COMPARE_ACCESSORY_TOKENS =
+  /\b(controllers?|gamepads?|gaming|stickers?|shields?|frosted|magsafe|magnetic|magnets?|armou?r|tempered|plating|plated|kishi|nillkin|stylus|sim[ -]?tray|dummy|housing|back[ -]?glass|screen[ -]?(?:protectors?|guards?|films?)|(?:screen|display)\s+protectors?)\b/i;
+
+const ACCESSORY_FOR_DEVICE_RE =
+  /\b(?:for|compatible\s+with|fits?)\s+(?:the\s+)?(?:apple\s+|samsung\s+|google\s+)?(?:iphone|ipad|ipod|macbook|galaxy|note|pixel|oneplus|xiaomi|redmi|huawei|honor|oppo|realme|nokia|poco|infinix)\b/i;
+
+const DEVICE_LEAD_RE =
+  /^(?:apple|samsung|google|xiaomi|redmi|huawei|honor|oppo|realme|oneplus|nokia|poco|infinix|iphone|ipad|ipod|macbook|galaxy|pixel)\b/i;
+
+function isCompareAccessoryTitle(title: string): boolean {
+  const t = normalizeText(title);
+  if (!t) return false;
+  if (COMPARE_ACCESSORY_TOKENS.test(t)) return true;
+  // "… for iPhone __" / "compatible with Galaxy __" is an accessory signal only
+  // when the title does not lead with the device brand/model itself.
+  if (ACCESSORY_FOR_DEVICE_RE.test(t) && !DEVICE_LEAD_RE.test(t)) return true;
+  return false;
+}
+
 function compareTokens(text: string): string[] {
   return [...new Set(cleanSearchableText(text).split(/\s+/).map((t) => normalizeText(t).trim()).filter((t) => t.length > 1 && !GENERIC_COMPARE_WORDS.has(t)))];
 }
@@ -152,8 +183,24 @@ function filterComparableListings(query: string, items: readonly SearchResultIte
   return items.filter((item) => {
     if (!item.name || item.price <= 0) return false;
     if (!isValidProductDestinationUrl(item.affiliateUrl)) return false;
-    if (core && isAccessoryOrPartTitle(item.name, query)) return false;
-    if (core && !titleHasAllCompareTokens(item.name, tokens)) return false;
+    if (core) {
+      // Single source of truth for device-intent pools: drops accessories /
+      // repair parts, enforces the brand must-contain rule, and applies the
+      // currency-aware device price floor (a 400 EGP case is ~$8, never a phone).
+      if (
+        !passesStrictDeviceGuard(
+          item.name,
+          item.price,
+          query,
+          item.currency,
+          "USD",
+        )
+      ) {
+        return false;
+      }
+      if (isCompareAccessoryTitle(item.name)) return false;
+      if (!titleHasAllCompareTokens(item.name, tokens)) return false;
+    }
     return true;
   });
 }
@@ -527,17 +574,6 @@ export async function enrichCompareResult(
   return enriched;
 }
 
-function representativeSeedForQuery(candidates: SearchResultItem[], query: string): string {
-  const q = normalizeText(query);
-  let best = "";
-  let bestScore = -1;
-  for (const c of candidates) {
-    const s = smartMatchScore(q, c.name);
-    if (s > bestScore) { bestScore = s; best = c.name; }
-  }
-  return best || query;
-}
-
 async function enrichCompareResultUncached(
   result: CompareProductResult,
 ): Promise<CompareProductResult> {
@@ -684,12 +720,9 @@ function compareRowToItem(row: CompareDbRow): SearchResultItem | null {
   };
 }
 
-async function loadCompareRowsFromDatabase(query: string, limit: number): Promise<SearchResultItem[]> {
+async function fetchCompareRows(orFilter: string, limit: number): Promise<SearchResultItem[]> {
   const supabase = createSupabaseAnonClient();
   if (!supabase) return [];
-  const tokens = compareTokens(query);
-  const orFilter = buildStrictAllTokenFilter(query);
-  if (!orFilter) return [];
 
   const req = (supabase as any)
     .from("lowest_prices_today")
@@ -697,16 +730,49 @@ async function loadCompareRowsFromDatabase(query: string, limit: number): Promis
     .or(orFilter)
     .like("image_url", "https://%")
     .gt("lowest_price", 0)
-    .limit(Math.max(limit, 120));
+    .limit(limit);
 
   const { data, error } = await req;
   if (error || !Array.isArray(data)) return [];
 
-  const seen = new Set<string>();
   const out: SearchResultItem[] = [];
   for (const row of data as CompareDbRow[]) {
     const item = compareRowToItem(row);
     if (!item) continue;
+    out.push(item);
+  }
+  return out;
+}
+
+async function loadCompareRowsFromDatabase(query: string, limit: number): Promise<SearchResultItem[]> {
+  const tokens = compareTokens(query);
+  const tokenFilter = buildStrictAllTokenFilter(query);
+  if (!tokenFilter) return [];
+
+  // Two complementary filters, merged:
+  //  1. every query token must appear in the title (broad recall), and
+  //  2. the normalized `model_key` exactly matches the query's model family
+  //     (or its storage variants). The DB column spans all stores, so this is
+  //     what recovers genuine cross-store offers that a title-only scan buried
+  //     past the row cap.
+  const family = buildModelFamilyKey(query);
+  const exact = buildModelKey(query);
+  const modelFilter = family
+    ? `or(model_key.eq.${exact || family},model_key.like.${family}-*)`
+    : "";
+  const combined = modelFilter ? `${tokenFilter},${modelFilter}` : tokenFilter;
+
+  const fetchLimit = Math.min(1000, Math.max(limit, 400));
+  let rows = await fetchCompareRows(combined, fetchLimit);
+  if (rows.length === 0 && modelFilter) {
+    // The nested OR is unusual across PostgREST versions; fall back to the
+    // token-only filter rather than returning an empty comparison.
+    rows = await fetchCompareRows(tokenFilter, fetchLimit);
+  }
+
+  const seen = new Set<string>();
+  const out: SearchResultItem[] = [];
+  for (const item of rows) {
     if (tokens.length > 0 && !titleHasAllCompareTokens(item.name, tokens)) continue;
     if (!isValidProductDestinationUrl(item.affiliateUrl)) continue;
     const key = `${item.storeSlug}|${normalizeText(item.name)}`;
@@ -714,7 +780,7 @@ async function loadCompareRowsFromDatabase(query: string, limit: number): Promis
     seen.add(key);
     out.push(item);
   }
-  return out.slice(0, Math.max(limit, 120));
+  return out;
 }
 
 export async function collectMatchingListingsAcrossStores(
@@ -862,7 +928,71 @@ function writeCompareQueryCache(key: string, results: CompareProductResult[]): v
   }
 }
 
-/** Focused cross-store comparison for one searched product title/model. Fast DB-only path. */
+function storeKeyOf(item: SearchResultItem): string {
+  return (item.storeSlug || item.store || "").trim().toLowerCase();
+}
+
+/**
+ * Lowest-priced listing per store. When the target names a storage capacity,
+ * exact-capacity listings win; if that leaves fewer than two stores, fall back
+ * to the broader model family so the same phone at another capacity still
+ * compares side by side instead of collapsing to a single store.
+ */
+function pickBestPerStore(
+  items: readonly SearchResultItem[],
+  exactModelKey: string | null,
+): Map<string, SearchResultItem> {
+  const pick = (requireExact: boolean): Map<string, SearchResultItem> => {
+    const best = new Map<string, SearchResultItem>();
+    for (const item of items) {
+      if (requireExact && exactModelKey && buildModelKey(item.name) !== exactModelKey) {
+        continue;
+      }
+      const store = storeKeyOf(item);
+      if (!store) continue;
+      const existing = best.get(store);
+      if (!existing || item.price < existing.price) best.set(store, item);
+    }
+    return best;
+  };
+
+  const exact = pick(Boolean(exactModelKey));
+  if (exactModelKey && exact.size < 2) {
+    const family = pick(false);
+    if (family.size > exact.size) return family;
+  }
+  return exact;
+}
+
+function selectRepresentative(
+  pool: readonly SearchResultItem[],
+  query: string,
+): SearchResultItem {
+  let best = pool[0]!;
+  let bestScore = -1;
+  for (const item of pool) {
+    const score = smartMatchScore(query, item.name);
+    if (score > bestScore || (score === bestScore && item.price < best.price)) {
+      bestScore = score;
+      best = item;
+    }
+  }
+  return best;
+}
+
+/**
+ * Focused cross-store comparison for one searched product title/model.
+ *
+ * Algorithm:
+ *  1. Load matching rows from the DB catalog (strict all-token + device guard).
+ *  2. If fewer than two real stores are present, fan out to the live provider
+ *     adapters (3.5s per-provider timeout) and merge their genuine listings.
+ *  3. Group by model FAMILY + currency + condition. Grouping by currency is
+ *     essential: raw EGP digits must never be compared against USD digits.
+ *  4. When the query names a storage capacity, prefer exact-capacity offers and
+ *     fall back to the family so one store never hides the comparison.
+ *  5. Rank all non-empty clusters by store count desc, then lowest price asc.
+ */
 export async function compareProductsForQuery(
   query: string,
   maxGroups = 6,
@@ -878,97 +1008,140 @@ export async function compareProductsForQuery(
   const primaryCandidates = await collectMatchingListingsAcrossStores(searchQuery, 60);
   const targetFingerprint = extractProductFingerprint(searchQuery);
   const fallbackQuery = buildTierTwoCompareQuery(targetFingerprint);
-  const distinctStoresBeforeFallback = new Set(
-    primaryCandidates.map((item) => item.storeSlug || item.store).filter(Boolean),
-  ).size;
+
+  const tokens = compareTokens(searchQuery);
+  const targetFamilyKey = buildModelFamilyKey(searchQuery);
+  const targetExactKey = buildModelKey(searchQuery);
+  const targetHasStorage = Boolean(
+    targetFamilyKey && targetExactKey && targetExactKey !== targetFamilyKey,
+  );
+  const useFingerprintGroups = Boolean(
+    targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
+  );
 
   let candidates = primaryCandidates;
   let fallbackTokens: string[] = [];
-  if (distinctStoresBeforeFallback < 3 && fallbackQuery && fallbackQuery !== searchQuery) {
+
+  const acceptsTokens = (item: SearchResultItem): boolean =>
+    titleHasAllCompareTokens(item.name, tokens) ||
+    (fallbackTokens.length > 0 && titleHasAllCompareTokens(item.name, fallbackTokens));
+
+  const qualifyItem = (item: SearchResultItem): boolean => {
+    if (!item.name || item.price <= 0) return false;
+    if (!acceptsTokens(item)) return false;
+    if (!isValidProductDestinationUrl(item.affiliateUrl)) return false;
+    if (isCoreDeviceIntent(searchQuery)) {
+      if (!passesStrictDeviceGuard(item.name, item.price, searchQuery, item.currency, "USD")) {
+        return false;
+      }
+      if (isCompareAccessoryTitle(item.name)) return false;
+    }
+    const family = buildModelFamilyKey(item.name);
+    if (targetFamilyKey) {
+      if (family !== targetFamilyKey) return false;
+    } else if (useFingerprintGroups) {
+      if (
+        matchProductFingerprint(targetFingerprint, extractProductFingerprint(item.name)).tier === 0
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const distinctQualifiedStores = (items: readonly SearchResultItem[]): number =>
+    new Set(items.filter(qualifyItem).map(storeKeyOf).filter(Boolean)).size;
+
+  if (distinctQualifiedStores(candidates) < 3 && fallbackQuery && fallbackQuery !== searchQuery) {
     const fallbackCandidates = await collectMatchingListingsAcrossStores(fallbackQuery, 60);
     const merged = new Map<string, SearchResultItem>();
     for (const item of [...primaryCandidates, ...fallbackCandidates]) {
-      const key = `${item.storeSlug || item.store}|${normalizeText(item.name)}`;
+      const key = `${storeKeyOf(item)}|${normalizeText(item.name)}`;
       if (!merged.has(key)) merged.set(key, item);
     }
     candidates = [...merged.values()];
     fallbackTokens = compareTokens(fallbackQuery);
   }
 
-  const tokens = compareTokens(searchQuery);
-  const useFingerprintGroups = Boolean(
-    targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
-  );
-
-  const targetModelKey = buildModelKey(searchQuery) || buildModelKey(representativeSeedForQuery(candidates, searchQuery));
-  const candidateGroupKey = (item: SearchResultItem): string | null => {
-    const mk = buildModelKey(item.name);
-    if (targetModelKey && mk) {
-      if (mk === targetModelKey || modelKeySimilarity(mk, targetModelKey) >= 0.75) return `mk:${targetModelKey}`;
-    } else if (mk) {
-      return `mk:${mk}`;
+  // Top up from live provider adapters only when the local catalog cannot even
+  // offer a genuine multi-store comparison. Qualification above already strips
+  // accessories and cross-model noise, so this triggers on *real* store count.
+  // The fan-out is fully parallel and per-provider timeout-bounded.
+  if (distinctQualifiedStores(candidates) < LIVE_MULTI_STORE_MIN_STORES) {
+    try {
+      const live = await fetchLiveMultiStoreFallback(searchQuery, {
+        originalQuery: target,
+        forceLive: true,
+        accept: qualifyItem,
+      });
+      if (live.items.length > 0) {
+        const merged = new Map<string, SearchResultItem>();
+        for (const item of [...candidates, ...live.items]) {
+          const key = `${storeKeyOf(item)}|${normalizeText(item.name)}`;
+          if (!merged.has(key)) merged.set(key, item);
+        }
+        candidates = [...merged.values()];
+      }
+    } catch {
+      /* live top-up is strictly best-effort; never break the comparison */
     }
-    if (useFingerprintGroups) {
-      const fingerprint = extractProductFingerprint(item.name);
-      if (matchProductFingerprint(targetFingerprint, fingerprint).tier === 0) return null;
-      return fingerprintGroupKeyForTarget(targetFingerprint, fingerprint);
-    }
-    return clusterSignature(item.name).key || normalizeText(item.name);
-  };
+  }
 
-  const groups = new Map<string, SearchResultItem[]>();
+  // A bucket = one model family in ONE currency and ONE condition. Mixing any
+  // of those produces meaningless "savings" (e.g. 400 EGP shown as $400).
+  const buckets = new Map<string, SearchResultItem[]>();
   for (const item of candidates) {
-    const matchesPrimary = titleHasAllCompareTokens(item.name, tokens);
-    const matchesFallback =
-      fallbackTokens.length > 0 && titleHasAllCompareTokens(item.name, fallbackTokens);
-    if (!matchesPrimary && !matchesFallback) continue;
-    const key = candidateGroupKey(item);
-    if (!key) continue;
-    const group = groups.get(key);
-    if (group) group.push(item);
-    else groups.set(key, [item]);
+    if (!qualifyItem(item)) continue;
+    const family = buildModelFamilyKey(item.name);
+    const currency = (item.currency || "USD").toUpperCase();
+    const key = `${family || "family"}|${currency}|${conditionKey(item.name)}`;
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(item);
+    else buckets.set(key, [item]);
   }
 
   const scoredResults: { result: CompareProductResult; score: number; key: string }[] = [];
-  for (const [key, group] of groups.entries()) {
-    const representative = group[0];
-    const bestPerStore = new Map<string, SearchResultItem>();
-    for (const item of group) {
-      if (isCoreDeviceIntent(searchQuery) && isAccessoryOrPartTitle(item.name, searchQuery)) continue;
-      if (!formFactorCompatible(representative.name, item.name)) continue;
-      const storeSlug = item.storeSlug || item.store;
-      const existing = bestPerStore.get(storeSlug);
-      if (!existing || item.price < existing.price) bestPerStore.set(storeSlug, item);
-    }
+  for (const [key, bucket] of buckets.entries()) {
+    const bestPerStore = pickBestPerStore(bucket, targetHasStorage ? targetExactKey : null);
+    const pool = [...bestPerStore.values()];
+    if (pool.length === 0) continue;
 
-    const baseCondition = conditionKey(representative.name);
-    const prices = [...bestPerStore.values()].map((i) => i.price).sort((a, b) => a - b);
-    const medianPrice = prices[Math.floor(prices.length / 2)] ?? representative.price;
-    const stablePool = [...bestPerStore.values()]
-      .filter((item) => conditionKey(item.name) === baseCondition)
+    const prices = pool.map((item) => item.price).sort((a, b) => a - b);
+    const medianPrice = prices[Math.floor(prices.length / 2)] ?? pool[0]!.price;
+    const stablePool = pool
       .filter((item) => priceRatioOk(medianPrice, item.price))
-      .filter((item) => formFactorCompatible(representative.name, item.name));
-    if (stablePool.length === 0) continue;
+      .filter((item) => formFactorCompatible(pool[0]!.name, item.name));
+    const finalPool = stablePool.length > 0 ? stablePool : pool;
 
-    const offers = stablePool
+    const representative = selectRepresentative(finalPool, searchQuery);
+    const offers = finalPool
       .map((item) => offerFromSearchItem(item, representative.id))
       .sort((a, b) => a.price - b.price);
     const detailQuery = buildFingerprintQuery(representative.name) || representative.name;
-    const fp = matchProductFingerprint(targetFingerprint, extractProductFingerprint(representative.name));
-    const score = (fp.tier === 1 ? 1_000_000 : fp.tier === 2 ? 500_000 : 0) + smartMatchScore(searchQuery, representative.name);
+    const fp = matchProductFingerprint(
+      targetFingerprint,
+      extractProductFingerprint(representative.name),
+    );
+    const score =
+      (fp.tier === 1 ? 1_000_000 : fp.tier === 2 ? 500_000 : 0) +
+      smartMatchScore(searchQuery, representative.name);
 
     scoredResults.push({
       key,
       score,
-      result: summarizeCompareGroup(productFromSearchItem(representative), offers, `/compare?q=${encodeURIComponent(detailQuery)}`),
+      result: summarizeCompareGroup(
+        productFromSearchItem(representative),
+        offers,
+        `/compare?q=${encodeURIComponent(detailQuery)}`,
+      ),
     });
   }
 
   const ranked = scoredResults.sort(
     (a, b) =>
-      b.score - a.score ||
       b.result.providerCount - a.result.providerCount ||
-      a.result.lowestPrice - b.result.lowestPrice,
+      a.result.lowestPrice - b.result.lowestPrice ||
+      b.score - a.score,
   );
   const results = ranked.slice(0, Math.max(1, maxGroups)).map((entry) => entry.result);
   writeCompareQueryCache(cacheKey, results);

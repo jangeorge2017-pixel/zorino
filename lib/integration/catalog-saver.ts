@@ -1,5 +1,6 @@
 import type { NormalizedCatalogItem, ProviderOffer } from "@/lib/integration/catalog-types";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
+import { buildModelKey } from "@/lib/search/model-key";
 import { buildProviderGlobalSku } from "@/lib/sync/import/global-catalog";
 import type { StoreIntegrationType } from "@/lib/types/entities";
 
@@ -110,6 +111,7 @@ type ExistingLowestRow = {
   provider: string | null;
   affiliate_url: string | null;
   external_url: string | null;
+  model_key: string | null;
 };
 
 function numericMatches(value: unknown, expected: number): boolean {
@@ -146,7 +148,8 @@ function lowestRowUnchanged(
     textMatches(row.affiliate_url, offer.affiliateUrl || offer.productUrl) &&
     textMatches(row.external_url, offer.productUrl) &&
     textMatches(row.country_code, countryCode) &&
-    textMatches(row.currency, currency)
+    textMatches(row.currency, currency) &&
+    textMatches(row.model_key, buildModelKey(item.title) ?? "")
   );
 }
 
@@ -226,7 +229,7 @@ export async function saveCatalogItemsAs(
         const { data, error } = await db
           .from("lowest_prices_today")
           .select(
-            "product_id, country_code, currency, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, savings_amount, store_id, store_name, provider, affiliate_url, external_url",
+            "product_id, country_code, currency, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, savings_amount, store_id, store_name, provider, affiliate_url, external_url, model_key",
           )
           .in("product_id", existingProductIds);
         if (!error && Array.isArray(data)) {
@@ -335,6 +338,7 @@ export async function saveCatalogItemsAs(
         product_slug: item.slug,
         image_url: item.imageUrl,
         emoji: item.emoji,
+        model_key: buildModelKey(item.title) ?? "",
         lowest_price: offer.price,
         original_price: originalPrice,
         discount_percent: item.discount,

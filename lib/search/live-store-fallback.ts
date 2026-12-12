@@ -357,9 +357,16 @@ export function persistLiveFallbackListings(raws: readonly RawProviderListing[])
 
 export async function fetchLiveMultiStoreFallback(
   query: string,
-  options?: { originalQuery?: string; maxItems?: number },
+  options?: {
+    originalQuery?: string;
+    maxItems?: number;
+    forceLive?: boolean;
+    accept?: (item: SearchResultItem) => boolean;
+  },
 ): Promise<LiveFallbackResult> {
-  if (isWebSupabaseOnly()) return { items: [], listings: [], providers: [] };
+  if (isWebSupabaseOnly() && !options?.forceLive) {
+    return { items: [], listings: [], providers: [] };
+  }
   const fallbackQuery = normalizeFallbackQuery(query);
   if (!fallbackQuery) return { items: [], listings: [], providers: [] };
 
@@ -387,10 +394,15 @@ export async function fetchLiveMultiStoreFallback(
     result.status === "fulfilled" ? result.value : [],
   );
   const sanitized = sanitizeRawListings(raws);
-  const qualifiedItems = qualifyFallbackItems(
+  const qualified = qualifyFallbackItems(
     options?.originalQuery || query,
     sanitized.map(({ item }) => item),
-  ).slice(0, options?.maxItems ?? FALLBACK_MAX_ITEMS);
+  );
+  // A caller may supply a stricter predicate (e.g. the comparison layer's exact
+  // model-family + accessory guard). Items that fail it are neither returned nor
+  // persisted, so the catalog is never polluted with off-model listings.
+  const accepted = options?.accept ? qualified.filter(options.accept) : qualified;
+  const qualifiedItems = accepted.slice(0, options?.maxItems ?? FALLBACK_MAX_ITEMS);
   const qualifiedIds = new Set(qualifiedItems.map((item) => item.id));
   const qualifiedListings = sanitized
     .filter(({ item }) => qualifiedIds.has(item.id))
