@@ -2,6 +2,7 @@ import type { CompareProductResult, CompareOffer } from "@/services/compare";
 import type { SearchResultItem } from "@/lib/data/homepage";
 import type { Product } from "@/lib/types/entities";
 import { searchProducts } from "@/lib/search/engine";
+import { buildModelKey, modelKeySimilarity } from "@/lib/search/model-key";
 import { buildStore } from "@/lib/data/marketplace-product-detail";
 import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
 import {
@@ -29,6 +30,10 @@ import {
 } from "@/lib/search/live-store-fallback";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
 import { buildStrictAllTokenFilter } from "@/lib/integration/word-match-filter";
+import {
+  readBoundedCacheEntry,
+  setBoundedCacheEntry,
+} from "@/lib/utils/bounded-map-cache";
 
 /**
  * Multi-store comparison enrichment.
@@ -425,14 +430,24 @@ export function scoreCompareCandidate(
   const legacyQualifies =
     sharedCoreTokens(baseName, candidate.name) >= 1 &&
     legacyScore >= MIN_TITLE_SIMILARITY;
-  if (fingerprint.tier === 0 && !legacyQualifies) return null;
 
-  const score =
-    fingerprint.tier === 1
-      ? Math.max(legacyScore, 0.95)
-      : fingerprint.tier === 2
-        ? Math.max(legacyScore, 0.8)
-        : legacyScore;
+  const baseKey = buildModelKey(baseName) || buildModelKey(query);
+  const candKey = buildModelKey(candidate.name);
+  const keyScore = modelKeySimilarity(baseKey, candKey);
+  const sameModelKey = Boolean(baseKey && candKey && baseKey === candKey);
+  const fuzzyModelKey = Boolean(baseKey && candKey && keyScore >= 0.75);
+
+  if (fingerprint.tier === 0 && !legacyQualifies && !sameModelKey && !fuzzyModelKey) return null;
+
+  const score = sameModelKey
+    ? 1
+    : fuzzyModelKey
+      ? Math.max(0.75, keyScore)
+      : fingerprint.tier === 1
+        ? Math.max(legacyScore, 0.95)
+        : fingerprint.tier === 2
+          ? Math.max(legacyScore, 0.8)
+          : legacyScore;
 
   return { item: candidate, score, ratio, storeSlug };
 }
@@ -481,6 +496,7 @@ type EnrichedEntry = {
 };
 
 const ENRICH_TTL_MS = 10 * 60 * 1000;
+const ENRICH_CACHE_MAX_ENTRIES = 200;
 const enrichCache = new Map<string, EnrichedEntry>();
 
 function cacheKey(result: CompareProductResult): string {
@@ -495,16 +511,31 @@ export async function enrichCompareResult(
   result: CompareProductResult,
 ): Promise<CompareProductResult> {
   const key = cacheKey(result);
-  const cached = enrichCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.result;
-  if (cached) enrichCache.delete(key);
+  const cached = readBoundedCacheEntry(enrichCache, key);
+  if (cached) return cached.result;
 
   const enriched = await enrichCompareResultUncached(result);
-  enrichCache.set(key, {
-    result: enriched,
-    expiresAt: Date.now() + ENRICH_TTL_MS,
-  });
+  setBoundedCacheEntry(
+    enrichCache,
+    key,
+    {
+      result: enriched,
+      expiresAt: Date.now() + ENRICH_TTL_MS,
+    },
+    ENRICH_CACHE_MAX_ENTRIES,
+  );
   return enriched;
+}
+
+function representativeSeedForQuery(candidates: SearchResultItem[], query: string): string {
+  const q = normalizeText(query);
+  let best = "";
+  let bestScore = -1;
+  for (const c of candidates) {
+    const s = smartMatchScore(q, c.name);
+    if (s > bestScore) { bestScore = s; best = c.name; }
+  }
+  return best || query;
 }
 
 async function enrichCompareResultUncached(
@@ -869,7 +900,14 @@ export async function compareProductsForQuery(
     targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
   );
 
+  const targetModelKey = buildModelKey(searchQuery) || buildModelKey(representativeSeedForQuery(candidates, searchQuery));
   const candidateGroupKey = (item: SearchResultItem): string | null => {
+    const mk = buildModelKey(item.name);
+    if (targetModelKey && mk) {
+      if (mk === targetModelKey || modelKeySimilarity(mk, targetModelKey) >= 0.75) return `mk:${targetModelKey}`;
+    } else if (mk) {
+      return `mk:${mk}`;
+    }
     if (useFingerprintGroups) {
       const fingerprint = extractProductFingerprint(item.name);
       if (matchProductFingerprint(targetFingerprint, fingerprint).tier === 0) return null;

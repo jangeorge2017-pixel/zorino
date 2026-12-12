@@ -64,6 +64,12 @@ type ExternalPriceRow = {
 // every candidate at once (up to 12 candidates / 36 queries).
 const COMPARE_PRODUCT_CONCURRENCY = 3;
 
+// The compare pool is seeded by scanning current price rows across all stores.
+// This scan must never pull an unbounded result set into memory: cap it to a
+// deterministic, indexed slice. Only the first N multi-store products are
+// needed to fill the page, so a deep scan buys nothing but memory pressure.
+const COMPARE_SOURCE_SCAN_LIMIT = 20_000;
+
 function emptyCompareResult(product: Product): CompareProductResult {
   return {
     product,
@@ -258,12 +264,16 @@ export async function getComparableProducts(
     let priceQuery = client
       .from("prices")
       .select("product_id, store_id")
-      .eq("is_current", true);
+      .eq("is_current", true)
+      .order("product_id", { ascending: true })
+      .limit(COMPARE_SOURCE_SCAN_LIMIT);
 
     let externalQuery = client
       .from("external_prices")
       .select("canonical_product_id, store_id")
-      .eq("is_current", true);
+      .eq("is_current", true)
+      .order("canonical_product_id", { ascending: true })
+      .limit(COMPARE_SOURCE_SCAN_LIMIT);
 
     if (scoped && options?.countryCode) {
       priceQuery = priceQuery.eq("country_code", options.countryCode);

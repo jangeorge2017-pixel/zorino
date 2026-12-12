@@ -3,6 +3,11 @@
  * Provides Arabic detection and translation via Google Translate API with LibreTranslate fallback
  */
 
+import {
+  readBoundedCacheEntry,
+  setBoundedCacheEntry,
+} from "@/lib/utils/bounded-map-cache";
+
 // Arabic Unicode ranges for detection
 const ARABIC_UNICODE_RANGES = [
   [0x0600, 0x06FF], // Arabic
@@ -374,7 +379,8 @@ interface CacheEntry {
 }
 
 const translationCache = new Map<string, CacheEntry>();
-const TRANSLATION_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours
+const TRANSLATION_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+const TRANSLATION_CACHE_MAX_ENTRIES = 200;
 
 function getCacheKey(text: string, targetLang: string, sourceLang?: string): string {
   const source = sourceLang || 'auto';
@@ -386,13 +392,8 @@ function getCacheKey(text: string, targetLang: string, sourceLang?: string): str
  */
 function getCachedTranslation(text: string, targetLang: string, sourceLang?: string): string | null {
   const key = getCacheKey(text, targetLang, sourceLang);
-  const entry = translationCache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    translationCache.delete(key);
-    return null;
-  }
-  return entry.value;
+  const entry = readBoundedCacheEntry(translationCache, key);
+  return entry ? entry.value : null;
 }
 
 /**
@@ -400,10 +401,15 @@ function getCachedTranslation(text: string, targetLang: string, sourceLang?: str
  */
 function setCachedTranslation(text: string, translated: string, targetLang: string, sourceLang?: string): void {
   const key = getCacheKey(text, targetLang, sourceLang);
-  translationCache.set(key, {
-    value: translated,
-    expiresAt: Date.now() + TRANSLATION_CACHE_TTL,
-  });
+  setBoundedCacheEntry(
+    translationCache,
+    key,
+    {
+      value: translated,
+      expiresAt: Date.now() + TRANSLATION_CACHE_TTL,
+    },
+    TRANSLATION_CACHE_MAX_ENTRIES,
+  );
 }
 
 /**

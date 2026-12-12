@@ -19,6 +19,10 @@ import { getServerIntlPreferences } from "@/lib/international/preferences";
 import type { AdmitadFeedOffer } from "@/lib/integrations/admitad/types";
 import type { AmazonScraperMarketplaceKey } from "@/lib/integrations/amazon-scraper";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import {
+  readBoundedCacheEntry,
+  setBoundedCacheEntry,
+} from "@/lib/utils/bounded-map-cache";
 
 export function buildStore(slug: string, displayName?: string): Store {
   const meta = getProviderStoreMeta(slug) ?? {
@@ -470,30 +474,36 @@ async function getAdmitadLiveProductDetailByTitle(
   }
 }
 
-const cjDetailCache = new Map<
-  string,
-  { at: number; detail: Promise<ProductDetail | null> }
->();
+type DetailCacheEntry = {
+  expiresAt: number;
+  detail: Promise<ProductDetail | null>;
+};
+
 const CJ_DETAIL_TTL_MS = 60_000;
+const CJ_DETAIL_MAX_ENTRIES = 200;
 const CJ_QPS_DELAY_MS = 1_300;
+const cjDetailCache = new Map<string, DetailCacheEntry>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function getCjProductDetail(externalId: string): Promise<ProductDetail | null> {
-  const cached = cjDetailCache.get(externalId);
-  if (cached && Date.now() - cached.at < CJ_DETAIL_TTL_MS) {
-    return cached.detail;
-  }
+  const cached = readBoundedCacheEntry(cjDetailCache, externalId);
+  if (cached) return cached.detail;
 
   const detail = resolveCjProductDetail(externalId).finally(() => {
     const entry = cjDetailCache.get(externalId);
     if (entry?.detail === detail) {
-      cjDetailCache.set(externalId, { at: Date.now(), detail });
+      entry.expiresAt = Date.now() + CJ_DETAIL_TTL_MS;
     }
   });
-  cjDetailCache.set(externalId, { at: Date.now(), detail });
+  setBoundedCacheEntry(
+    cjDetailCache,
+    externalId,
+    { expiresAt: Date.now() + CJ_DETAIL_TTL_MS, detail },
+    CJ_DETAIL_MAX_ENTRIES,
+  );
   return detail;
 }
 
@@ -547,29 +557,30 @@ async function resolveCjProductDetail(externalId: string): Promise<ProductDetail
   return detail;
 }
 
-const amazonDetailCache = new Map<
-  string,
-  { at: number; detail: Promise<ProductDetail | null> }
->();
 const AMAZON_DETAIL_TTL_MS = 60_000;
+const AMAZON_DETAIL_MAX_ENTRIES = 200;
+const amazonDetailCache = new Map<string, DetailCacheEntry>();
 
 function getAmazonProductDetail(
   externalId: string,
   marketplace: AmazonScraperMarketplaceKey,
 ): Promise<ProductDetail | null> {
   const cacheKey = `${marketplace}:${externalId}`;
-  const cached = amazonDetailCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < AMAZON_DETAIL_TTL_MS) {
-    return cached.detail;
-  }
+  const cached = readBoundedCacheEntry(amazonDetailCache, cacheKey);
+  if (cached) return cached.detail;
 
   const detail = resolveAmazonProductDetail(externalId, marketplace).finally(() => {
     const entry = amazonDetailCache.get(cacheKey);
     if (entry?.detail === detail) {
-      amazonDetailCache.set(cacheKey, { at: Date.now(), detail });
+      entry.expiresAt = Date.now() + AMAZON_DETAIL_TTL_MS;
     }
   });
-  amazonDetailCache.set(cacheKey, { at: Date.now(), detail });
+  setBoundedCacheEntry(
+    amazonDetailCache,
+    cacheKey,
+    { expiresAt: Date.now() + AMAZON_DETAIL_TTL_MS, detail },
+    AMAZON_DETAIL_MAX_ENTRIES,
+  );
   return detail;
 }
 

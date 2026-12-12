@@ -7,6 +7,15 @@ type CachedFeed = {
 };
 
 const feedCache = new Map<string, CachedFeed>();
+const FEED_CACHE_MAX_ENTRIES = 200;
+
+function setCachedFeed(slug: string, feed: CachedFeed): void {
+  if (!feedCache.has(slug) && feedCache.size >= FEED_CACHE_MAX_ENTRIES) {
+    const oldestSlug = feedCache.keys().next().value;
+    if (oldestSlug !== undefined) feedCache.delete(oldestSlug);
+  }
+  feedCache.set(slug, feed);
+}
 
 /** Test-only override for the per-feed downloader (deterministic, no network). */
 let feedFetchOverride:
@@ -338,7 +347,7 @@ export async function fetchAdmitadFeedProducts(
         if (deadlineTimer) clearTimeout(deadlineTimer);
         console.log(`[admitad] feed "${feed.name}": ${capped.length} products`);
 
-        feedCache.set(feed.slug, { offers: capped, fetchedAt: Date.now() });
+        setCachedFeed(feed.slug, { offers: capped, fetchedAt: Date.now() });
         results[index] = {
           offers: capped,
           feedName: feed.name,

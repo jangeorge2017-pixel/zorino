@@ -8,7 +8,13 @@ if (!existsSync(standaloneServer)) {
   process.exit(1);
 }
 
-const nodeOptions = "--max-old-space-size=200";
+const requestedMb = Number(
+  process.env.ZORINO_MAX_OLD_SPACE_MB ?? process.env.MAX_OLD_SPACE_MB,
+);
+const maxOldSpaceMb =
+  Number.isFinite(requestedMb) && requestedMb > 0 ? Math.floor(requestedMb) : 400;
+const nodeOptions = `--max-old-space-size=${maxOldSpaceMb}`;
+console.log(`[start] NODE_OPTIONS=${nodeOptions}`);
 
 const child = spawn(process.execPath, [standaloneServer], {
   stdio: "inherit",

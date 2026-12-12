@@ -50,6 +50,7 @@ export interface SearchResponse {
 
 class SearchSystem {
   private searchHistory: Map<string, Array<{ query: string; timestamp: number }>>;
+  private static readonly MAX_HISTORY_USERS = 200;
 
   constructor() {
     this.searchHistory = new Map();
@@ -91,6 +92,10 @@ class SearchSystem {
    * Save search to history
    */
   saveToHistory(userId: string, query: string): void {
+    if (!this.searchHistory.has(userId) && this.searchHistory.size >= SearchSystem.MAX_HISTORY_USERS) {
+      const oldestUser = this.searchHistory.keys().next().value;
+      if (oldestUser !== undefined) this.searchHistory.delete(oldestUser);
+    }
     const history = this.searchHistory.get(userId) || [];
     history.unshift({ query, timestamp: Date.now() });
     

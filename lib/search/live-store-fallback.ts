@@ -26,8 +26,8 @@ import {
 } from "@/lib/search/types";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
 
-export const LIVE_MULTI_STORE_MIN_STORES = 4;
-export const LIVE_PROVIDER_TIMEOUT_MS = 4_500;
+export const LIVE_MULTI_STORE_MIN_STORES = 2;
+export const LIVE_PROVIDER_TIMEOUT_MS = 3_500;
 
 export const LIVE_FALLBACK_PROVIDER_IDS: readonly SearchProviderId[] = [
   "amazon",

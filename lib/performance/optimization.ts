@@ -7,14 +7,27 @@ import { useState, useEffect, useRef } from 'react';
 class Cache {
   private cache: Map<string, { data: any; timestamp: number; ttl: number }>;
   private defaultTTL: number;
+  private maxEntries: number;
 
-  constructor(defaultTTL: number = 5 * 60 * 1000) {
+  constructor(defaultTTL: number = 5 * 60 * 1000, maxEntries: number = 200) {
     // Default TTL: 5 minutes
     this.cache = new Map();
     this.defaultTTL = defaultTTL;
+    this.maxEntries = maxEntries;
   }
 
   set(key: string, data: any, ttl?: number): void {
+    if (this.cache.size >= this.maxEntries) {
+      const now = Date.now();
+      for (const [existingKey, item] of this.cache.entries()) {
+        if (now - item.timestamp > item.ttl) this.cache.delete(existingKey);
+      }
+      while (this.cache.size >= this.maxEntries) {
+        const oldestKey = this.cache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.cache.delete(oldestKey);
+      }
+    }
     this.cache.set(key, {
       data,
       timestamp: Date.now(),
@@ -32,6 +45,9 @@ class Cache {
       return null;
     }
 
+    // Refresh insertion recency so the bounded cache evicts as LRU, not FIFO.
+    this.cache.delete(key);
+    this.cache.set(key, item);
     return item.data;
   }
 

@@ -32,17 +32,19 @@ services:
     # exports service env vars during the build step, so never set
     # NODE_ENV=production here: npm would omit devDependencies and next build
     # exits 1. `next build` sets NODE_ENV=production itself.
-    # Build and runtime memory are intentionally separated: npm run build uses
-    # NODE_OPTIONS=--max-old-space-size=320 so compilation fits the 512MB container,
-    # while the runtime old-space cap is 180MB to leave native-allocation headroom
-    # for the standalone server (~100-160MB RSS under the same ceiling).
+    # Build and runtime memory use an explicit old-space ceiling so V8 garbage
+    # collects early instead of letting the heap grow until the 512MB container
+    # is killed (exit 134). Both build and the standalone server are capped at
+    # --max-old-space-size=400, which leaves native-allocation headroom under
+    # the container limit. `scripts/start.mjs` defaults to 400 too and accepts
+    # ZORINO_MAX_OLD_SPACE_MB to override per-environment.
     buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
-    startCommand: NODE_OPTIONS=--max-old-space-size=180 npm run start
+    startCommand: NODE_OPTIONS=--max-old-space-size=400 npm run start
     envVars:
       - key: NODE_VERSION
         value: "22"
       - key: NODE_OPTIONS
-        value: --max-old-space-size=180
+        value: --max-old-space-size=400
       - key: WEB_SUPABASE_ONLY
         value: "1"
       - key: HOMEPAGE_LIVE_FETCH
