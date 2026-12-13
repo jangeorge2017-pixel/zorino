@@ -559,9 +559,13 @@ export async function getSearchResults(
 
   // Detect and translate Arabic/Franco-Arab queries to English for searching
   const { translateSearchQuery } = await import("@/lib/search/query-translation");
-  const { translatedQuery, wasTranslated, originalQuery: translatedOriginal } =
-    await translateSearchQuery(trimmed);
-  const searchQuery = translatedQuery || trimmed;
+  const {
+    translatedQuery,
+    searchQuery: cleanSearchQuery,
+    wasTranslated,
+    originalQuery: translatedOriginal,
+  } = await translateSearchQuery(trimmed);
+  const searchQuery = cleanSearchQuery || translatedQuery || trimmed;
 
   const { searchProductsSurface } = await import("@/lib/canonical/consumption/search");
   return searchProductsSurface(
@@ -585,9 +589,13 @@ export async function getSearchResultsPage(
 ) {
   // Detect and translate Arabic/Franco-Arab queries to English for searching
   const { translateSearchQuery } = await import("@/lib/search/query-translation");
-  const { translatedQuery, wasTranslated, originalQuery: translatedOriginal } =
-    await translateSearchQuery(query.trim());
-  const searchQuery = translatedQuery || query.trim();
+  const {
+    translatedQuery,
+    searchQuery: cleanSearchQuery,
+    wasTranslated,
+    originalQuery: translatedOriginal,
+  } = await translateSearchQuery(query.trim());
+  const searchQuery = cleanSearchQuery || translatedQuery || query.trim();
 
   const { searchResultsPagedSurface } = await import("@/lib/canonical/consumption/search");
   const page = await searchResultsPagedSurface(

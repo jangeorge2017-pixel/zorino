@@ -70,6 +70,46 @@ function uniqueTerms(parts: readonly string[]): string[] {
   return result;
 }
 
+const ARABIC_SCRIPT_RE = /[\u0600-\u06FF]/;
+
+/**
+ * Clean retrieval query for an Arabic/Franco-Arab look-up. The dictionary
+ * expansion returns MANY synonyms in one string ("washing machine washer غسالة")
+ * which, fed verbatim to strict all-token retrieval, only matches titles that
+ * contain EVERY synonym — usually none. This selects the best single English
+ * phrase (most words, then longest) and keeps any Latin tokens the shopper
+ * already typed, so the underlying store is searched the way it actually labels
+ * its catalog while the original Arabic still drives ranking via originalQuery.
+ */
+function selectPrimarySearchPhrase(
+  sourceQuery: string,
+  translatedQuery: string,
+  expansionEnglish: readonly string[],
+  arabicFallback: string,
+): string {
+  if (!ARABIC_SCRIPT_RE.test(translatedQuery)) return translatedQuery;
+  // Latin tokens the shopper actually typed (mixed queries keep them verbatim).
+  const latinFromSource = sourceQuery
+    .split(/\s+/)
+    .filter((token) => token && !ARABIC_SCRIPT_RE.test(token));
+  const englishTerms = expansionEnglish.filter(
+    (term) => term && !ARABIC_SCRIPT_RE.test(term),
+  );
+  // A multi-word dictionary expansion is the real product phrase ("washing
+  // machine"); single-word synonyms ("washer") would otherwise force an
+  // all-tokens AND filter that almost no title satisfies.
+  const multiWordPhrase = [...englishTerms]
+    .filter((term) => term.trim().split(/\s+/).length > 1)
+    .sort(
+      (a, b) =>
+        b.split(/\s+/).length - a.split(/\s+/).length || b.length - a.length,
+    )[0];
+  // Otherwise (device words like "pro", "max", "iphone") keep every expansion.
+  const selectedEnglish = multiWordPhrase ? [multiWordPhrase] : englishTerms;
+  const clean = uniqueTerms([...latinFromSource, ...selectedEnglish]).join(" ");
+  return clean || arabicFallback || translatedQuery;
+}
+
 function transliterateFrancoArab(text: string): string {
   const lower = text.toLowerCase();
   const cached = francoCache.get(lower);
@@ -91,6 +131,8 @@ function transliterateFrancoArab(text: string): string {
 export async function translateSearchQuery(query: string): Promise<{
   originalQuery: string;
   translatedQuery: string;
+  /** Best single-phrase query to actually send to retrieval (see below). */
+  searchQuery: string;
   wasTranslated: boolean;
   isArabic: boolean;
   isFrancoArab: boolean;
@@ -99,6 +141,7 @@ export async function translateSearchQuery(query: string): Promise<{
     return {
       originalQuery: query,
       translatedQuery: query,
+      searchQuery: query,
       wasTranslated: false,
       isArabic: false,
       isFrancoArab: false,
@@ -110,6 +153,7 @@ export async function translateSearchQuery(query: string): Promise<{
     return {
       originalQuery: query,
       translatedQuery: query,
+      searchQuery: query,
       wasTranslated: false,
       isArabic: false,
       isFrancoArab: false,
@@ -136,6 +180,12 @@ export async function translateSearchQuery(query: string): Promise<{
     return {
       originalQuery: query,
       translatedQuery: francoResult,
+      searchQuery: selectPrimarySearchPhrase(
+        trimmed,
+        francoResult,
+        expansion.english,
+        arabicResult.wasTranslated ? arabicResult.translatedQuery : trimmed,
+      ),
       wasTranslated: true,
       isArabic: true,
       isFrancoArab: wasFrancoTranslated,
@@ -150,6 +200,7 @@ export async function translateSearchQuery(query: string): Promise<{
     return {
       originalQuery: query,
       translatedQuery: francoResult,
+      searchQuery: francoResult,
       wasTranslated: true,
       isArabic: false,
       isFrancoArab: true,
@@ -160,6 +211,7 @@ export async function translateSearchQuery(query: string): Promise<{
   return {
     originalQuery: query,
     translatedQuery: trimmed,
+    searchQuery: trimmed,
     wasTranslated: false,
     isArabic: false,
     isFrancoArab: false,

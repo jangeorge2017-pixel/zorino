@@ -211,6 +211,53 @@ function groupHasNoun(group: StrictTokenGroup): boolean {
   );
 }
 
+function groupModelNumbers(group: StrictTokenGroup): number[] {
+  return normalizedGroupVariants(group)
+    .filter((variant) => /^\d{1,2}$/.test(variant))
+    .map((variant) => Number(variant))
+    .filter((value) => value >= 1 && value <= 99);
+}
+
+function titleModelNumbers(title: string): Set<number> {
+  const numbers = new Set<number>();
+  for (const token of title.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (!/^\d{1,2}$/.test(token)) continue;
+    const value = Number(token);
+    if (value >= 1 && value <= 99) numbers.add(value);
+  }
+  return numbers;
+}
+
+/**
+ * A device query that names a concrete generation/model (e.g. "iPhone 15 Pro
+ * Max", "Galaxy S24 Ultra", "Pixel 8") pins that number. Only brand-family
+ * queries qualify, so generic numeric searches ("2 pack", "5g") are untouched.
+ */
+function queryPinsExplicitModel(groups: readonly StrictTokenGroup[]): boolean {
+  if (brandFamiliesForGroups(groups).size === 0) return false;
+  return groups.some((group) => groupModelNumbers(group).length > 0);
+}
+
+const HANDSET_QUERY_FAMILIES: ReadonlySet<string> = new Set([
+  "apple",
+  "samsung",
+  "xiaomi",
+  "oppo",
+  "vivo",
+  "oneplus",
+  "google",
+  "huawei",
+  "nokia",
+  "motorola",
+]);
+
+function queryTargetsHandsetModel(groups: readonly StrictTokenGroup[]): boolean {
+  if (!queryPinsExplicitModel(groups)) return false;
+  return [...brandFamiliesForGroups(groups)].some((family) =>
+    HANDSET_QUERY_FAMILIES.has(family),
+  );
+}
+
 function strictTitleTierForGroups(
   title: string,
   groups: readonly StrictTokenGroup[],
@@ -221,6 +268,16 @@ function strictTitleTierForGroups(
   const titleFamilies = brandFamiliesForTitle(title);
   for (const family of titleFamilies) {
     if (queryFamilies.size > 0 && !queryFamilies.has(family)) return 0;
+  }
+
+  // Exact-generation guard: when the query names a model number ("iPhone 15"),
+  // a title from the same family that only names a DIFFERENT number ("iPhone 17
+  // Pro Max") is a wrong product, not a weaker match — never let it satisfy a
+  // tier-2 noun group.
+  if (queryPinsExplicitModel(groups)) {
+    const queryNumbers = groups.flatMap((group) => groupModelNumbers(group));
+    const titleNumbers = titleModelNumbers(title);
+    if (!queryNumbers.some((value) => titleNumbers.has(value))) return 0;
   }
 
   const matches = groups.map((group) => groupMatchesTitle(group, title));
@@ -248,6 +305,12 @@ function strictCandidateFilterForGroups(
     ? strictClauses[0]!
     : `and(${strictClauses.join(",")})`;
 
+  // A concrete model query only ever wants titles that name that model. The
+  // tier-2 noun OR exists for fuzzy recall, but here it would pull in OTHER
+  // generations ("iPhone 17 Pro Max" for "iPhone 15 Pro Max") and burn the
+  // bounded candidate window, so the exact ALL-groups clause is the pool.
+  if (queryPinsExplicitModel(groups)) return strict;
+
   const nonBrandGroups = groups.filter((group) => !isBrandGroup(group));
   const nounGroups = nonBrandGroups.filter((group) => groupHasNoun(group));
   const tierTwoGroups = nounGroups.length > 0 ? nounGroups : nonBrandGroups;
@@ -272,6 +335,13 @@ function storeKeyForResult(item: SearchResultItem): string {
 
 let categorySearchColumns: readonly string[] | null = null;
 
+// PostgREST rejects an over-long `product_id.in.(...)` OR clause (the request
+// URL can exceed the upstream limit, and the whole search then resolves to an
+// empty pool after a ~10s timeout). This cap keeps the injected id list within
+// a safe URL budget while still covering far more category rows than the
+// candidate pool (`SEARCH_CANDIDATE_POOL_LIMIT`) can ever consume.
+const MAX_CATEGORY_PRODUCT_IDS = 150;
+
 async function categoryProductIdOrFilter(
   supabase: SupabaseDb,
   queries: ReadonlyArray<string | undefined>,
@@ -295,12 +365,13 @@ async function categoryProductIdOrFilter(
       .from("products")
       .select("id")
       .or(categoryFilter)
-      .limit(Math.min(Math.max(limit * 4, 60), 500));
+      .limit(Math.min(Math.max(limit * 4, 60), MAX_CATEGORY_PRODUCT_IDS));
     if (error) continue;
     categorySearchColumns = columns;
     const ids = (data ?? [])
       .map((row: { id?: unknown }) => row.id)
-      .filter((id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id));
+      .filter((id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id))
+      .slice(0, MAX_CATEGORY_PRODUCT_IDS);
     return ids.length > 0 ? `product_id.in.(${ids.join(",")})` : "";
   }
 
@@ -1559,18 +1630,25 @@ export function resetSearchResultCacheForTests(): void {
 async function loadSearchCandidatePool(
   supabase: SupabaseDb,
   combinedOrFilter: string,
+  excludeAccessories = false,
 ): Promise<LowestPriceRow[]> {
   try {
-    const { data, error } = await withHttpsImageFilter(
-      db(supabase)
-        .from("lowest_prices_today")
-        .select(SEARCH_STORE_ROW_COLUMNS)
-        .or(combinedOrFilter)
-        .in("country_code", [...CATALOG_COUNTRIES])
-        .in("currency", currencyCodes)
-        .not("image_url", "is", null)
-        .neq("image_url", ""),
-    )
+    let query = db(supabase)
+      .from("lowest_prices_today")
+      .select(SEARCH_STORE_ROW_COLUMNS)
+      .or(combinedOrFilter)
+      .in("country_code", [...CATALOG_COUNTRIES])
+      .in("currency", currencyCodes)
+      .not("image_url", "is", null)
+      .neq("image_url", "");
+    // Exact handset-model queries: keep accessory rows ("case for iPhone 15",
+    // glass, cables) out of the bounded candidate window so they cannot consume
+    // the seats a genuine device needs — the in-memory device guard would drop
+    // them anyway, but only AFTER they crowded the window.
+    if (excludeAccessories) {
+      query = query.not("product_name", "imatch", ACCESSORY_TERM_RE);
+    }
+    const { data, error } = await withHttpsImageFilter(query)
       .order("discount_percent", { ascending: false })
       .order("product_name", { ascending: true })
       .order("id", { ascending: true })
@@ -1621,7 +1699,11 @@ async function loadSearchResultsFromDatabase(
 
   if (!combinedOrFilter) return [];
 
-  const candidateRows = await loadSearchCandidatePool(supabase, combinedOrFilter);
+  const candidateRows = await loadSearchCandidatePool(
+    supabase,
+    combinedOrFilter,
+    queryTargetsHandsetModel(groups),
+  );
   if (candidateRows.length === 0) return [];
 
   const seenProductIds = new Set<string>();

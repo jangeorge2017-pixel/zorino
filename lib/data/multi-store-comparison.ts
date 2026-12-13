@@ -27,7 +27,7 @@ import {
   hasHandsetAccessoryTerm,
   passesStrictDeviceGuard,
 } from "@/lib/search/accessory-exclusion";
-import { isRepairOrPartsListing } from "@/lib/search/relevance";
+import { analyzeStrictIntent, isRepairOrPartsListing } from "@/lib/search/relevance";
 import { classifyListingCondition } from "@/lib/search/condition-diversity";
 import {
   countDistinctStores,
@@ -37,6 +37,14 @@ import {
 } from "@/lib/search/live-store-fallback";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
 import { buildStrictAllTokenFilter } from "@/lib/integration/word-match-filter";
+import {
+  DISPLAY_CURRENCY,
+  toDisplayCurrency,
+} from "@/lib/search/display-currency";
+import {
+  isSupportedCurrency,
+  type CurrencyCode,
+} from "@/lib/international/config";
 import {
   readBoundedCacheEntry,
   setBoundedCacheEntry,
@@ -106,15 +114,48 @@ const MAX_PRICE_RATIO = 2.0;
 const MAX_EXTRA_OFFERS = 4;
 const MAX_QUERY_TOKENS = 6;
 
+// Appliance intents recognized by the strict relevance rules. These are real
+// devices even though `analyzeSearchQueryIntent` classifies them as a generic
+// family — comparing "washing machine" must never list capsules, filters or
+// shock-absorber feet as the product.
+const APPLIANCE_STRICT_KINDS: ReadonlySet<string> = new Set([
+  "washing-machine",
+  "microwave",
+  "refrigerator",
+  "air-fryer",
+  "cooker",
+  "air-conditioner",
+  "vacuum",
+  "blender",
+  "iron",
+]);
+
+function isApplianceQuery(query: string): boolean {
+  const strict = analyzeStrictIntent(query);
+  return Boolean(strict && APPLIANCE_STRICT_KINDS.has(strict.kind));
+}
+
 function isCoreDeviceIntent(query: string): boolean {
+  if (isApplianceQuery(query)) return true;
   const intent = analyzeSearchQueryIntent(query);
   return !intent.wantsAccessory && (intent.kind === "device" || intent.pinsDeviceFamily);
 }
+
+// Consumables, spare parts and bolt-on accessories that name an appliance but
+// are not the appliance itself. Only consulted on appliance comparisons.
+const APPLIANCE_ACCESSORY_RE =
+  /\b(?:capsules?|pods?|tablets?|detergents?|softeners?|descalers?|limescale|cleaners?|sachets?|shock\s+absorbers?|anti[-\s]?vibration|feet|foot\s+pads?|pads?|mats?|dust\s+covers?|lint\s+filters?|filters?|hoses?|brushes?|drain\s+pumps?|water\s+pumps?|belts?|gaskets?|seals?|knobs?|handles?|shelves|racks?|organizers?|baskets?|trays?|drawers?|spare\s+parts?|replacement\s+parts?|stacking\s+kits?|extension\s+kits?)\b/i;
 
 function isAccessoryOrPartTitle(title: string, query: string): boolean {
   const intent = analyzeSearchQueryIntent(query);
   if (intent.wantsAccessory) return false;
   if (isRepairOrPartsListing(title.toLowerCase())) return true;
+  if (
+    isApplianceQuery(query) &&
+    APPLIANCE_ACCESSORY_RE.test(normalizeText(title))
+  ) {
+    return true;
+  }
   return intent.family === "phone" ? hasHandsetAccessoryTerm(title) : hasAccessoryTerm(title);
 }
 
@@ -143,7 +184,20 @@ function isCompareAccessoryTitle(title: string): boolean {
 }
 
 function compareTokens(text: string): string[] {
-  return [...new Set(cleanSearchableText(text).split(/\s+/).map((t) => normalizeText(t).trim()).filter((t) => t.length > 1 && !GENERIC_COMPARE_WORDS.has(t)))];
+  const clean = [
+    ...new Set(
+      cleanSearchableText(text)
+        .split(/\s+/)
+        .map((t) => normalizeText(t).trim())
+        .filter((t) => t.length > 1),
+    ),
+  ];
+  const specific = clean.filter((t) => !GENERIC_COMPARE_WORDS.has(t));
+  // If EVERY token is generic ("washing machine", "smart watch") an empty token
+  // list would make `titleHasAllCompareTokens` vacuously true and admit any
+  // accessory — fall back to the full cleaned set so at least the product words
+  // must be present.
+  return specific.length > 0 ? specific : clean;
 }
 
 function titleHasAllCompareTokens(title: string, tokens: readonly string[]): boolean {
@@ -199,6 +253,7 @@ function filterComparableListings(query: string, items: readonly SearchResultIte
         return false;
       }
       if (isCompareAccessoryTitle(item.name)) return false;
+      if (isAccessoryOrPartTitle(item.name, query)) return false;
       if (!titleHasAllCompareTokens(item.name, tokens)) return false;
     }
     return true;
@@ -396,8 +451,21 @@ function buildTierTwoCompareQuery(
   return parts.filter(Boolean).join(" ").trim();
 }
 
+// Display-only store names for the comparison surface. The canonical provider
+// identity stays "AliExpress" everywhere else; here we make clear the offer is
+// the international (USD-priced) storefront being compared against local ones.
+const COMPARE_STORE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  aliexpress: "AliExpress (International)",
+};
+
+function compareStoreDisplayName(slug: string, fallback: string): string {
+  return COMPARE_STORE_DISPLAY_NAMES[slug.trim().toLowerCase()] ?? fallback;
+}
+
 function offerFromSearchItem(item: SearchResultItem, baseProductId: string): CompareOffer {
-  const store = buildStore(item.storeSlug || "partner", item.store);
+  const storeSlug = item.storeSlug || "partner";
+  const store = buildStore(storeSlug, item.store);
+  store.name = compareStoreDisplayName(storeSlug, store.name || item.store);
   const originalPrice = item.originalPrice ?? item.price;
   const discountPercent =
     originalPrice > item.price
@@ -608,6 +676,15 @@ async function enrichCompareResultUncached(
     return result;
   }
 
+  // The base offer may be EGP while live candidates (AliExpress / eBay) are USD.
+  // Convert them to the base offer's currency so the price-band and savings
+  // math never compares raw digits across currencies. Unknown/unsupported
+  // currencies are left untouched rather than being mislabeled.
+  const baseCurrency: CurrencyCode = isSupportedCurrency(baseOffer.currency)
+    ? baseOffer.currency
+    : DISPLAY_CURRENCY;
+  candidates = toDisplayCurrency(candidates, baseCurrency);
+
   const extras = selectCompareExtras(
     baseName,
     basePrice,
@@ -681,7 +758,10 @@ type CompareDbRow = {
 function compareRowToItem(row: CompareDbRow): SearchResultItem | null {
   const name = String(row.product_name ?? "").trim();
   const storeSlug = String(row.provider ?? "").trim().toLowerCase();
-  const store = String(row.store_name ?? storeSlug).trim();
+  const store = compareStoreDisplayName(
+    storeSlug,
+    String(row.store_name ?? storeSlug).trim(),
+  );
   const imageUrl = String(row.image_url ?? "").trim();
   const affiliateUrl = String(row.affiliate_url ?? row.external_url ?? "").trim();
   const price = Number(row.lowest_price ?? 0);
@@ -744,6 +824,45 @@ async function fetchCompareRows(orFilter: string, limit: number): Promise<Search
   return out;
 }
 
+// Providers whose own catalog slices are merged into the comparison pool. Each
+// is read independently so a store the generic candidate window happens to
+// order past (AliExpress USD offers, for example) still contributes its genuine
+// matching listings to the same cross-store comparison.
+const COMPARE_SLICE_PROVIDERS: readonly string[] = [
+  "aliexpress",
+  "ebay",
+  "amazon",
+  "amazon-eg",
+  "noon",
+  "btech",
+  "carrefour",
+  "raneen",
+  "jumia",
+  "admitad",
+  "temu",
+];
+
+async function loadPerStoreCompareSlices(
+  query: string,
+  perStoreLimit = 12,
+  timeoutMs = 3_500,
+): Promise<SearchResultItem[]> {
+  try {
+    const catalog = await import("@/lib/integration/database-catalog");
+    const slices = await catalog.getPerStoreSearchSlicesFromDatabase(
+      query,
+      COMPARE_SLICE_PROVIDERS,
+      perStoreLimit,
+      timeoutMs,
+    );
+    const out: SearchResultItem[] = [];
+    for (const items of slices.values()) out.push(...items);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function loadCompareRowsFromDatabase(query: string, limit: number): Promise<SearchResultItem[]> {
   const tokens = compareTokens(query);
   const tokenFilter = buildStrictAllTokenFilter(query);
@@ -763,12 +882,18 @@ async function loadCompareRowsFromDatabase(query: string, limit: number): Promis
   const combined = modelFilter ? `${tokenFilter},${modelFilter}` : tokenFilter;
 
   const fetchLimit = Math.min(1000, Math.max(limit, 400));
-  let rows = await fetchCompareRows(combined, fetchLimit);
-  if (rows.length === 0 && modelFilter) {
-    // The nested OR is unusual across PostgREST versions; fall back to the
-    // token-only filter rather than returning an empty comparison.
-    rows = await fetchCompareRows(tokenFilter, fetchLimit);
-  }
+  const [primaryRows, sliceRows] = await Promise.all([
+    fetchCompareRows(combined, fetchLimit).then(async (rows) => {
+      if (rows.length === 0 && modelFilter) {
+        // The nested OR is unusual across PostgREST versions; fall back to the
+        // token-only filter rather than returning an empty comparison.
+        return fetchCompareRows(tokenFilter, fetchLimit);
+      }
+      return rows;
+    }),
+    loadPerStoreCompareSlices(query),
+  ]);
+  const rows = [...primaryRows, ...sliceRows];
 
   const seen = new Set<string>();
   const out: SearchResultItem[] = [];
@@ -858,7 +983,11 @@ function summarizeCompareGroup(
   offers: CompareOffer[],
   detailHref?: string,
 ): CompareProductResult {
-  const sorted = [...offers].sort((a, b) => a.price - b.price);
+  // In-stock offers lead; out-of-stock listings are kept (still real offers)
+  // but never become the "lowest price" or the representative storefront.
+  const sorted = [...offers].sort(
+    (a, b) => Number(b.inStock) - Number(a.inStock) || a.price - b.price,
+  );
   const lowest = sorted[0];
   const highest = sorted[sorted.length - 1];
   const maxDiscount = Math.max(...sorted.map((offer) => offer.discountPercent));
@@ -951,7 +1080,13 @@ function pickBestPerStore(
       const store = storeKeyOf(item);
       if (!store) continue;
       const existing = best.get(store);
-      if (!existing || item.price < existing.price) best.set(store, item);
+      if (
+        !existing ||
+        Number(item.inStock) > Number(existing.inStock) ||
+        (item.inStock === existing.inStock && item.price < existing.price)
+      ) {
+        best.set(store, item);
+      }
     }
     return best;
   };
@@ -972,7 +1107,12 @@ function selectRepresentative(
   let bestScore = -1;
   for (const item of pool) {
     const score = smartMatchScore(query, item.name);
-    if (score > bestScore || (score === bestScore && item.price < best.price)) {
+    if (
+      score > bestScore ||
+      (score === bestScore &&
+        (Number(item.inStock) > Number(best.inStock) ||
+          (item.inStock === best.inStock && item.price < best.price)))
+    ) {
       bestScore = score;
       best = item;
     }
@@ -1004,7 +1144,13 @@ export async function compareProductsForQuery(
   const cached = readCompareQueryCache(cacheKey);
   if (cached) return cached;
 
-  const searchQuery = cleanCompareQuery(target) || target;
+  // Arabic/Franco-Arab queries must reach the store catalogs in the language
+  // those catalogs actually use. `searchQuery` is the clean English phrase;
+  // `target` (the shopper's original wording) still drives ranking/fallback.
+  const translated = await translateSearchQuery(target).catch(() => null);
+  const translatedQuery =
+    translated?.searchQuery || translated?.translatedQuery || target;
+  const searchQuery = cleanCompareQuery(translatedQuery) || translatedQuery;
   const primaryCandidates = await collectMatchingListingsAcrossStores(searchQuery, 60);
   const targetFingerprint = extractProductFingerprint(searchQuery);
   const fallbackQuery = buildTierTwoCompareQuery(targetFingerprint);
@@ -1018,6 +1164,12 @@ export async function compareProductsForQuery(
   const useFingerprintGroups = Boolean(
     targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
   );
+  // Only pin the exact model family when the shopper named a concrete model.
+  // A brand-only query ("huawei freebuds") must fall through to fingerprint
+  // matching so a brand sibling (tablet, phone) is not compared as the product,
+  // and a generic category query ("wireless earbuds") must not reject a store's
+  // own model family (HTC NE92, Monoise P-G1, ...) before it can be shown.
+  const targetPinsModelKey = Boolean(targetFingerprint.model);
 
   let candidates = primaryCandidates;
   let fallbackTokens: string[] = [];
@@ -1035,9 +1187,10 @@ export async function compareProductsForQuery(
         return false;
       }
       if (isCompareAccessoryTitle(item.name)) return false;
+      if (isAccessoryOrPartTitle(item.name, searchQuery)) return false;
     }
     const family = buildModelFamilyKey(item.name);
-    if (targetFamilyKey) {
+    if (targetFamilyKey && targetPinsModelKey) {
       if (family !== targetFamilyKey) return false;
     } else if (useFingerprintGroups) {
       if (
@@ -1087,10 +1240,17 @@ export async function compareProductsForQuery(
     }
   }
 
+  // Normalise supported currencies to the display currency BEFORE bucketing so
+  // a USD AliExpress offer can sit beside the same product on an EGP storefront.
+  // Without this, currency-partitioned buckets kept them apart forever and
+  // AliExpress never appeared in a comparison. Unsupported currencies (e.g.
+  // UAH) are returned untouched and stay in their own bucket — never mislabeled.
+  const displayCandidates = toDisplayCurrency(candidates, DISPLAY_CURRENCY);
+
   // A bucket = one model family in ONE currency and ONE condition. Mixing any
   // of those produces meaningless "savings" (e.g. 400 EGP shown as $400).
   const buckets = new Map<string, SearchResultItem[]>();
-  for (const item of candidates) {
+  for (const item of displayCandidates) {
     if (!qualifyItem(item)) continue;
     const family = buildModelFamilyKey(item.name);
     const currency = (item.currency || "USD").toUpperCase();
@@ -1143,7 +1303,56 @@ export async function compareProductsForQuery(
       a.result.lowestPrice - b.result.lowestPrice ||
       b.score - a.score,
   );
-  const results = ranked.slice(0, Math.max(1, maxGroups)).map((entry) => entry.result);
+
+  // Fair provider coverage: a provider that genuinely carries at least a few
+  // qualified products for the query must not be invisible just because every
+  // one of its models happens to be exclusive (a single-store bucket). Rank by
+  // provider count first, then guarantee at least one bucket per carried
+  // provider by replacing the lowest-ranked non-coverage buckets. This mirrors
+  // the marketplace-balance rule and keeps no provider hardcoded.
+  const maxResults = Math.max(1, maxGroups);
+  const selected = ranked.slice(0, maxResults);
+  const providerOf = (item: SearchResultItem): string =>
+    (item.storeSlug || item.store || "").toLowerCase();
+  const carriedCounts = new Map<string, number>();
+  for (const item of displayCandidates) {
+    if (!qualifyItem(item)) continue;
+    const provider = providerOf(item);
+    if (!provider) continue;
+    carriedCounts.set(provider, (carriedCounts.get(provider) ?? 0) + 1);
+  }
+  const selectedProviders = new Set<string>();
+  for (const entry of selected) {
+    for (const offer of entry.result.offers) {
+      const provider = (offer.provider ?? "").toLowerCase();
+      if (provider) selectedProviders.add(provider);
+    }
+  }
+  const coverage: typeof selected = [];
+  for (const [provider, count] of carriedCounts) {
+    if (selectedProviders.has(provider) || count < 3) continue;
+    const best = ranked.find((entry) =>
+      entry.result.offers.some((offer) => (offer.provider ?? "").toLowerCase() === provider),
+    );
+    if (best && !selected.includes(best)) coverage.push(best);
+  }
+  const coverageSet = new Set(coverage);
+  while (selected.length + coverage.length > maxResults && selected.length > 0) {
+    let dropIndex = -1;
+    for (let i = selected.length - 1; i >= 0; i -= 1) {
+      if (!coverageSet.has(selected[i]!)) {
+        dropIndex = i;
+        break;
+      }
+    }
+    if (dropIndex === -1) break;
+    selected.splice(dropIndex, 1);
+  }
+  for (const entry of coverage) {
+    if (selected.length < maxResults) selected.push(entry);
+  }
+
+  const results = selected.map((entry) => entry.result);
   writeCompareQueryCache(cacheKey, results);
   return results;
 }
