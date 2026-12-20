@@ -8,6 +8,10 @@ import type { ConnectorSearchOptions, SearchConnector } from "@/lib/search/conne
 import { getProviderSearchCapabilities } from "@/lib/search/provider-capabilities";
 import { analyzeSearchQueryIntent } from "@/lib/search/query-intent";
 import { loadEbayCredentials } from "@/services/ebay/credentials";
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
 
 /** eBay Browse API max pages per search (50 × 10 = 500 listings). */
 const EBAY_MAX_PAGES = 10;
@@ -52,8 +56,8 @@ const EBAY_SPARSE_CATEGORY_THRESHOLD = 20;
  */
 const LIVE_RETRIES = 1;
 const RETRY_BACKOFF_MS = [400];
-const LAST_GOOD_TTL_MS = 20 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 50;
+const LAST_GOOD_TTL_MS = MEMORY_CACHE_TTL_MS;
+const MAX_CACHE_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 
 type LastGoodEntry = { items: RawProviderListing[]; fetchedAt: number };
 const lastGoodByQuery = new Map<string, LastGoodEntry>();

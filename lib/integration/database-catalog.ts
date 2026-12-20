@@ -443,6 +443,7 @@ type LowestPriceRow = {
   country_code: string;
   currency: string;
   category_slug?: string | null;
+  model_key?: string | null;
 };
 
 /** Infer a useful category from the product name when the DB stores "general". */
@@ -511,6 +512,69 @@ function rowToCatalogItem(row: LowestPriceRow): NormalizedCatalogItem {
     providerIds: [providerId],
     fetchedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Lightweight direct homepage catalog read.
+ *
+ * This is the authoritative fallback when live marketplace fan-out is skipped
+ * (memory pressure / web Supabase-only runtime). It reads the product price
+ * table directly with a small row cap and no merchant-universe scan, so a real
+ * product row in Supabase can never leave the homepage with an empty feed.
+ */
+export async function getHomepageCatalogItemsFromDatabase(): Promise<NormalizedCatalogItem[]> {
+  try {
+    const supabase = createSupabaseAnonClient();
+    if (!supabase) return [];
+
+    const selectCols =
+      "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency, model_key, computed_at";
+    const limit = 40;
+    const orders: Array<"discount_percent" | "id"> = ["discount_percent", "id"];
+    const seen = new Set<string>();
+    const rows: LowestPriceRow[] = [];
+
+    for (const order of orders) {
+      const { data, error } = await db(supabase)
+        .from("lowest_prices_today")
+        .select(selectCols)
+        .gt("lowest_price", 0)
+        .not("image_url", "is", null)
+        .neq("image_url", "")
+        .order(order, { ascending: false, nullsFirst: false })
+        .limit(limit);
+      if (error || !data) continue;
+
+      for (const row of data as LowestPriceRow[]) {
+        if (!row.product_name || !isUsableRemoteProductImageUrl(row.image_url)) continue;
+        if (!hasUsableRowDestination(row)) continue;
+        const key = String(row.product_id ?? row.id).toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push(row);
+      }
+      if (rows.length >= limit) break;
+    }
+
+    const productIds = rows.map((row) => row.product_id);
+    if (productIds.length > 0) {
+      const { data: productRows } = await db(supabase)
+        .from("products")
+        .select("id, category_slug")
+        .in("id", productIds);
+      const categoryMap = new Map<string, string | null>();
+      for (const product of productRows ?? []) {
+        categoryMap.set(product.id, product.category_slug);
+      }
+      for (const row of rows) {
+        row.category_slug = categoryMap.get(row.product_id) ?? row.model_key ?? null;
+      }
+    }
+
+    return rows.map(rowToCatalogItem);
+  } catch {
+    return [];
+  }
 }
 
 /**

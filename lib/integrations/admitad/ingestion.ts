@@ -14,6 +14,7 @@
  * Token refresh: built into auth.ts (auto-refresh before expiry).
  */
 
+import { MAX_HTTP_RESPONSE_BYTES } from "@/lib/memory-guard";
 import dotenv from "dotenv";
 dotenv.config({ path: ".env.local" });
 dotenv.config({ path: ".env" });
@@ -207,10 +208,16 @@ async function fetchFeedStreaming(
   if (!resp.ok) throw new Error(`Feed HTTP ${resp.status}`);
   if (!resp.body) throw new Error("Feed response body is null");
 
+  const declaredLength = Number(resp.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_HTTP_RESPONSE_BYTES) {
+    throw new Error(`Admitad feed too large (${declaredLength} bytes)`);
+  }
+
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   const offers = new Map<string, AdmitadFeedOffer>();
   let buffer = "";
+  let bytes = 0;
 
   const consumeBuffer = () => {
     // Match <offer id="N"...>...</offer> (with optional extra attrs like
@@ -236,6 +243,8 @@ async function fetchFeedStreaming(
       if (offers.size >= maxOffers) break;
       const { done, value } = await reader.read();
       if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_HTTP_RESPONSE_BYTES) break;
       buffer += decoder.decode(value, { stream: true });
       consumeBuffer();
     }

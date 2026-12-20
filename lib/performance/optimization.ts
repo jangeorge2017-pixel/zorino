@@ -3,13 +3,19 @@
 
 import { useState, useEffect, useRef } from 'react';
 
+const MEMORY_CACHE_TTL_MS = 5 * 60 * 1000;
+const MEMORY_CACHE_MAX_ENTRIES = 100;
+
 // Simple in-memory cache implementation
 class Cache {
   private cache: Map<string, { data: any; timestamp: number; ttl: number }>;
   private defaultTTL: number;
   private maxEntries: number;
 
-  constructor(defaultTTL: number = 5 * 60 * 1000, maxEntries: number = 200) {
+  constructor(
+    defaultTTL: number = MEMORY_CACHE_TTL_MS,
+    maxEntries: number = MEMORY_CACHE_MAX_ENTRIES,
+  ) {
     // Default TTL: 5 minutes
     this.cache = new Map();
     this.defaultTTL = defaultTTL;
@@ -75,9 +81,9 @@ class Cache {
 }
 
 // Global cache instances
-export const apiCache = new Cache(5 * 60 * 1000); // 5 minutes for API responses
-export const staticCache = new Cache(60 * 60 * 1000); // 1 hour for static data
-export const imageCache = new Cache(24 * 60 * 60 * 1000); // 24 hours for images
+export const apiCache = new Cache();
+export const staticCache = new Cache(MEMORY_CACHE_TTL_MS);
+export const imageCache = new Cache(MEMORY_CACHE_TTL_MS);
 
 // Lazy load images hook
 export function useLazyImage(src: string, threshold: number = 100) {

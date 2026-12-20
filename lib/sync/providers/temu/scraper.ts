@@ -4,6 +4,7 @@ import {
   normalizeProductImageUrl,
 } from "@/lib/images/product-image";
 import type { RawProviderListing } from "@/lib/search/types";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 
 const nodeRequire = createRequire(process.cwd() + "/package.json");
 const STORE_URL = "https://www.temu.com";
@@ -610,7 +611,7 @@ async function fetchTextWithTimeout(
 ): Promise<string> {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  const response = await fetch(url, {
+  const response = await fetchBounded(url, {
     headers: {
       Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       "Accept-Language": "en-US,en;q=0.9",

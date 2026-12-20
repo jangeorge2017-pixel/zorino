@@ -1,4 +1,10 @@
 ﻿import { fetchTextSafely } from "@/lib/integrations/egypt-stores/http";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
+import {
+  MAX_HTTP_RESPONSE_BYTES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
+
 import {
   cleanTitle,
   discountPercent,
@@ -15,7 +21,7 @@ const STATIC_BASE_URL = "https://static.jumia.com.eg";
 const SLP_SITEMAP_URL = `${BASE_URL}/slp/nc/sitemap/sitemap-en-1.xml`;
 const STORE_NAME = "Jumia";
 const REQUEST_TIMEOUT_MS = 15_000;
-const CATEGORY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CATEGORY_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
 
 // Jumia serves the same public catalog HTML to browser user agents. A desktop
 // Chrome UA is the most reliably accepted; the mobile UA is the second attempt
@@ -394,7 +400,7 @@ async function loadSlpUrls(timeoutMs: number): Promise<string[]> {
     return slpCache.urls;
   }
   try {
-    const response = await fetch(SLP_SITEMAP_URL, {
+    const response = await fetchBounded(SLP_SITEMAP_URL, {
       headers: JUMIA_HEADERS,
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -420,7 +426,7 @@ async function fetchGzipTextSafely(
   timeoutMs: number,
 ): Promise<string | null> {
   try {
-    const response = await fetch(url, {
+    const response = await fetchBounded(url, {
       headers: { ...JUMIA_HEADERS, accept: "application/xml,text/xml,*/*;q=0.8" },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -429,7 +435,8 @@ async function fetchGzipTextSafely(
     const stream = new Blob([buffer])
       .stream()
       .pipeThrough(new DecompressionStream("gzip"));
-    return await new Response(stream).text();
+    const text = await new Response(stream).text();
+    return text.length > MAX_HTTP_RESPONSE_BYTES ? null : text;
   } catch {
     return null;
   }

@@ -3,6 +3,7 @@ import {
   getEbayCredentials,
   getEbayTokenUrl,
 } from "@/lib/integrations/ebay/config";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 
 const TOKEN_CACHE_KEY = "__zorino_ebay_token__";
 
@@ -46,7 +47,7 @@ export async function getEbayAccessToken(): Promise<string> {
   const timer = setTimeout(() => controller.abort(), EBAY_REQUEST_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(getEbayTokenUrl(), {
+    res = await fetchBounded(getEbayTokenUrl(), {
       method: "POST",
       headers: {
         Authorization: `Basic ${credentials}`,

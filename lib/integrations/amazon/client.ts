@@ -4,6 +4,7 @@ import {
   getAmazonCredentials,
 } from "@/lib/integrations/amazon/config";
 import type { AmazonValidationResult } from "@/lib/integrations/amazon/types";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 import type {
   AmazonCreatorsError,
   AmazonCreatorsItem,
@@ -179,7 +180,7 @@ export class AmazonPaApiClient {
         resources: SEARCH_RESOURCES,
       });
 
-      const response = await fetch(CREATORS_API_SEARCH_ENDPOINT, {
+      const response = await fetchBounded(CREATORS_API_SEARCH_ENDPOINT, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -247,7 +248,7 @@ export class AmazonPaApiClient {
       Resources: SEARCH_RESOURCES,
     });
 
-    const response = await fetch(CREATORS_API_ITEMS_ENDPOINT, {
+    const response = await fetchBounded(CREATORS_API_ITEMS_ENDPOINT, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,

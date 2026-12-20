@@ -1,7 +1,11 @@
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
 import type { SearchEngineResult } from "@/lib/search/types";
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 25;
+const CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
+const MAX_CACHE_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 
 type CacheEntry = {
   result: SearchEngineResult;

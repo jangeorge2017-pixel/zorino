@@ -25,6 +25,7 @@ import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
 import { STUB_PROVIDER_IDS } from "@/lib/providers/registry";
 import { filterAdmittedCatalogItems } from "@/lib/integration/admitted-network";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import { shouldSkipLiveFetch } from "@/lib/memory-guard";
 import {
   resolveCatalogSnapshot,
 } from "@/lib/integration/database-catalog";
@@ -310,43 +311,53 @@ async function getMergedCatalogSnapshot(): Promise<MergedCatalogSnapshot> {
 }
 
 const getCatalogItems = reactCache(async (): Promise<NormalizedCatalogItem[]> => {
-  if (!HOMEPAGE_LIVE_FETCH_ENABLED || isWebSupabaseOnly()) {
-    // Fallback to database catalog when live fetch is disabled (e.g. dev without HOMEPAGE_LIVE_FETCH=1)
-    const { applyCanonicalCatalogIfEnabled } = await import(
-      "@/lib/canonical/consumption/homepage"
-    );
-    const { getCatalogItemsFromDatabase } = await import(
-      "@/lib/integration/database-catalog"
-    );
-    return filterAdmittedCatalogItems(
-      applyCanonicalCatalogIfEnabled(
-        await getCatalogItemsFromDatabase().catch(() => []),
-      ),
-    );
-  }
-
   const { applyCanonicalCatalogIfEnabled } = await import(
     "@/lib/canonical/consumption/homepage"
   );
+  const {
+    getCatalogItemsFromDatabase,
+    getHomepageCatalogItemsFromDatabase,
+  } = await import("@/lib/integration/database-catalog");
+
+  const loadDbCatalog = async (): Promise<NormalizedCatalogItem[]> => {
+    const directItems = await getHomepageCatalogItemsFromDatabase().catch(
+      () => [] as NormalizedCatalogItem[],
+    );
+    if (directItems.length > 0) {
+      return applyCanonicalCatalogIfEnabled(directItems);
+    }
+    const dbItems = await getCatalogItemsFromDatabase().catch(
+      () => [] as NormalizedCatalogItem[],
+    );
+    return await filterAdmittedCatalogItems(applyCanonicalCatalogIfEnabled(dbItems));
+  };
+
+  if (shouldSkipLiveFetch() || !HOMEPAGE_LIVE_FETCH_ENABLED || isWebSupabaseOnly()) {
+    return loadDbCatalog();
+  }
 
   const { isAnyProductionProviderConfigured } = await import(
     "@/lib/integration/comparison-engine"
   );
   if (!isAnyProductionProviderConfigured()) {
-    const { getCatalogItemsFromDatabase } = await import(
-      "@/lib/integration/database-catalog"
-    );
-    return filterAdmittedCatalogItems(
-      applyCanonicalCatalogIfEnabled(
-        await getCatalogItemsFromDatabase().catch(() => []),
-      ),
-    );
+    return loadDbCatalog();
   }
 
   void scheduleAdmitadIngestionIfStale();
 
-  const { items } = await getMergedCatalogSnapshot();
-  return filterAdmittedCatalogItems(applyCanonicalCatalogIfEnabled(items));
+  try {
+    const { items } = await getMergedCatalogSnapshot();
+    const liveItems = await filterAdmittedCatalogItems(applyCanonicalCatalogIfEnabled(items));
+    if (liveItems.length > 0) return liveItems;
+  } catch (error) {
+    console.error("[catalog] live homepage catalog failed, falling back to DB:", error);
+  }
+
+  const dbItems = await loadDbCatalog();
+  if (dbItems.length === 0) {
+    console.warn("[catalog] homepage catalog empty after live+DB fallback");
+  }
+  return dbItems;
 });
 
 // ---------------------------------------------------------------------------
@@ -365,6 +376,7 @@ let admitadAutoIngestRunning = false;
  * instance, never blocks the page, and never weakens cron auth.
  */
 async function scheduleAdmitadIngestionIfStale(): Promise<void> {
+  if (shouldSkipLiveFetch()) return;
   if (admitadAutoIngestRunning) return;
   if (Date.now() - admitadAutoIngestLastAttemptMs < ADMITAD_AUTO_INGEST_MIN_INTERVAL_MS) {
     return;

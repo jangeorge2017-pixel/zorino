@@ -13,6 +13,7 @@ import type {
 import { extractPromotionLinks } from "@/lib/integrations/aliexpress/promotion-links";
 import { isValidAliExpressDestinationUrl } from "@/lib/affiliate/product-url";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 
 /**
  * Hard total timeout (ms) for a single API call INCLUDING its retries + backoff.
@@ -426,7 +427,7 @@ export class AliExpressAffiliateClient {
         ? AbortSignal.any([signal, requestController.signal])
         : requestController.signal;
       try {
-        res = await fetch(ALIEXPRESS_API_URL, {
+        res = await fetchBounded(ALIEXPRESS_API_URL, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
           body: body.toString(),

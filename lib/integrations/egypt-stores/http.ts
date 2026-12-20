@@ -1,3 +1,5 @@
+import { MAX_HTTP_RESPONSE_BYTES } from "@/lib/memory-guard";
+
 export type FetchOptions = {
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -5,7 +7,7 @@ export type FetchOptions = {
 };
 
 const DEFAULT_TIMEOUT_MS = 8_000;
-const MAX_HTML_BYTES = 4_000_000;
+const MAX_HTML_BYTES = MAX_HTTP_RESPONSE_BYTES;
 
 function extractHtmlTitle(text: string): string {
   const match = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);

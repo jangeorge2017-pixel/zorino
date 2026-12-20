@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import type { SearchResultItem } from "@/lib/data/homepage";
 import { resolveProviderId } from "@/lib/providers/registry";
+import { enqueueBackgroundTask } from "@/lib/utils/background-tasks";
 import { setBoundedCacheEntry } from "@/lib/utils/bounded-map-cache";
 import { searchProducts } from "@/lib/search/engine";
 import {
@@ -47,7 +48,9 @@ const memorySearchCache = new Map<
   { items: SlimSearchItem[]; expiresAt: number }
 >();
 const inflightBuilds = new Map<string, Promise<SearchResultItem[]>>();
-const inflightRefreshes = new Set<string>();
+
+/** Strict budget for the DB-first pool served before any live refresh. */
+const FAST_DB_POOL_TIMEOUT_MS = 1_500;
 
 function projectSearchItem(item: SearchResultItem): SlimSearchItem {
   const source = item as SearchResultItemWithProductUrl;
@@ -171,6 +174,49 @@ async function buildLiveSearchPool(
 }
 
 /**
+ * DB-first pool for cold cache misses: reads the real Supabase catalog on a
+ * strict budget so the page paints immediately, and leaves the slower balanced
+ * live build to the background refresh. Returns an empty array when the DB has
+ * no genuine match (callers then fall back to the live build).
+ */
+export async function getDatabaseFirstSearchPool(
+  query: string,
+  limit: number,
+  options: PersistentSearchOptions = {},
+): Promise<SearchResultItem[]> {
+  const key = buildPersistentSearchKey(query, options);
+  const sliceLimit = Math.min(limit, PERSISTENT_SEARCH_MAX_ITEMS);
+
+  const memory = memorySearchCache.get(key);
+  if (memory && memory.expiresAt > Date.now()) {
+    touchMemorySearchEntry(key);
+    return readSlimSearchItems(memory.items, sliceLimit);
+  }
+
+  try {
+    const { getSearchResultsFromDatabase } = await import(
+      "@/lib/integration/database-catalog"
+    );
+    const items = await getSearchResultsFromDatabase(
+      query,
+      PERSISTENT_SEARCH_MAX_ITEMS,
+      {
+        timeoutMs: FAST_DB_POOL_TIMEOUT_MS,
+        ...(options.useFuzzyMatch ? { useFuzzyMatch: true } : {}),
+        ...(options.originalQuery ? { originalQuery: options.originalQuery } : {}),
+      },
+    );
+    if (items.length === 0) return [];
+    const projected = rememberSearchPool(key, items);
+    return projected
+      ? readSlimSearchItems(projected, sliceLimit)
+      : items.slice(0, sliceLimit);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Cache-first read. Returns the persisted balanced pool immediately; a stale
  * entry is served as-is while a low-RAM refresh runs after the response.
  */
@@ -265,8 +311,7 @@ export function scheduleSearchCacheRefresh(
 ): void {
   if (!isPersistentSearchCacheEnabled()) return;
   const key = buildPersistentSearchKey(query, options);
-  if (inflightRefreshes.has(key)) return;
-  inflightRefreshes.add(key);
+  const taskKey = `search-refresh:${key}`;
 
   const run = async () => {
     try {
@@ -276,16 +321,16 @@ export function scheduleSearchCacheRefresh(
       }
     } catch {
       // Keep the previously cached pool when a refresh fails.
-    } finally {
-      inflightRefreshes.delete(key);
     }
   };
 
+  const enqueue = () => {
+    enqueueBackgroundTask(taskKey, run);
+  };
+
   try {
-    after(() => {
-      void run();
-    });
+    after(enqueue);
   } catch {
-    void run();
+    enqueue();
   }
 }

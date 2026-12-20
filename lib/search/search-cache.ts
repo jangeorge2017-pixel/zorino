@@ -1,7 +1,7 @@
-/**
- * Search-specific cache with Node Cache pattern
- * Extends the existing in-memory cache pattern for search-specific use cases
- */
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
 
 interface SearchCacheOptions {
   ttl?: number; // TTL in milliseconds
@@ -29,8 +29,8 @@ class SearchCache {
 
   constructor(options: SearchCacheOptions = {}) {
     this.cache = new Map();
-    this.defaultTTL = options.ttl || 5 * 60 * 1000; // 5 minutes default
-    this.maxEntries = options.maxEntries || 50;
+    this.defaultTTL = options.ttl || MEMORY_CACHE_TTL_MS;
+    this.maxEntries = options.maxEntries || MEMORY_CACHE_MAX_ENTRIES;
     this.stats = { hits: 0, misses: 0 };
   }
 
@@ -59,7 +59,7 @@ class SearchCache {
     this.cleanup();
     this.cache.set(key, {
       data,
-      expiresAt: Date.now() + (ttl || 5 * 60 * 1000), // 5 min default
+      expiresAt: Date.now() + (ttl || MEMORY_CACHE_TTL_MS),
       query: key,
     });
   }
@@ -126,7 +126,7 @@ class SearchCache {
     // Fetch fresh data
     try {
       const data = await fetcher();
-      this.set(query, data, options.ttl || 5 * 60 * 1000);
+      this.set(query, data, options.ttl || MEMORY_CACHE_TTL_MS);
       return data;
     } catch (error) {
       console.error('[SearchCache] Fetch failed:', error);
@@ -143,8 +143,8 @@ class SearchCache {
 
 // Export singleton instance
 export const searchCache = new SearchCache({
-  ttl: 5 * 60 * 1000, // 5 minutes
-  maxEntries: 50,
+  ttl: MEMORY_CACHE_TTL_MS,
+  maxEntries: MEMORY_CACHE_MAX_ENTRIES,
 });
 
 export type { SearchCacheOptions, SearchCacheStats };

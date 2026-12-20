@@ -1,5 +1,6 @@
 import type { JumiaConfig } from "./config";
 import type { JumiaRawProduct } from "./types";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 
 function toNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -112,7 +113,7 @@ export class JumiaClient {
 
         let list: JumiaRawProduct[];
         try {
-          const res = await fetch(
+          const res = await fetchBounded(
             `${this.config.apiBase}${this.config.endpoint}?${params.toString()}`,
             {
               headers: this.headers(),

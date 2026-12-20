@@ -6,6 +6,7 @@ import {
 } from "@/lib/integrations/amazon-scraper/config";
 import { createRequire } from "node:module";
 import type { Browser, BrowserContext, Page, Route } from "playwright";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 
 const nodeRequire = createRequire(process.cwd() + "/package.json");
 
@@ -151,7 +152,7 @@ async function fetchHtml(url: string): Promise<string> {
     }
   }
 
-  const res = await fetch(url, {
+  const res = await fetchBounded(url, {
     headers: { ...SEARCH_HEADERS, "User-Agent": pickUserAgent() },
     cache: "no-store",
     redirect: "follow",

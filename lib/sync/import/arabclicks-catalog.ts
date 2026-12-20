@@ -29,6 +29,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { MAX_HTTP_RESPONSE_BYTES } from "@/lib/memory-guard";
 import { toLatinNumerals } from "@/lib/international/arabic-numerals";
 import type { SupabaseDb } from "@/lib/supabase/config";
 import type { ExternalProduct } from "@/lib/sync/types";
@@ -999,12 +1000,18 @@ async function* streamFeedRows(
   if (!response.ok) throw new Error(`ArabClicks feed HTTP ${response.status}`);
   if (!response.body) throw new Error("ArabClicks feed: response body is null");
 
+  const declaredLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_HTTP_RESPONSE_BYTES) {
+    throw new Error(`ArabClicks feed too large (${declaredLength} bytes)`);
+  }
+
   const reader = response.body.getReader();
   try {
     const first = await reader.read();
     if (first.done) throw new Error("ArabClicks feed: empty response");
 
     const firstBytes = first.value;
+    let totalBytes = firstBytes.byteLength;
     let decoder = new TextDecoder("utf-8");
     if (firstBytes.length >= 2) {
       if (firstBytes[0] === 0xff && firstBytes[1] === 0xfe) {
@@ -1032,6 +1039,8 @@ async function* streamFeedRows(
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_HTTP_RESPONSE_BYTES) break;
         yield decoder.decode(value, { stream: true });
       }
     }
@@ -1045,6 +1054,8 @@ async function* streamFeedRows(
       while (!itemTag && xmlHead.length < XML_SNIFF_MAX_BYTES) {
         const { done, value } = await reader.read();
         if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_HTTP_RESPONSE_BYTES) break;
         xmlHead += decoder.decode(value, { stream: true });
         itemTag = findXmlItemTag(xmlHead);
       }

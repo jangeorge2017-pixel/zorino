@@ -21,6 +21,7 @@
  */
 
 import { getIntegrationCredential } from "@/lib/integration/credentials";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 import { saveCatalogItemsAs } from "@/lib/integration/catalog-saver";
 import type { NormalizedCatalogItem } from "@/lib/integration/catalog-types";
 import type { StoreIntegrationType } from "@/lib/types/entities";
@@ -296,7 +297,7 @@ export class ArabClicksClient {
     });
 
     try {
-      const res = await fetch(
+      const res = await fetchBounded(
         `${this.config.apiBase}${this.config.endpoint}?${params.toString()}`,
         { headers: this.headers(), signal: AbortSignal.timeout(15_000) },
       );

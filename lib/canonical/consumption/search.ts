@@ -28,6 +28,8 @@ import { searchProducts } from "@/lib/search/engine";
 import {
   buildAndCacheSearchResult,
   getCachedSearchResult,
+  getDatabaseFirstSearchPool,
+  scheduleSearchCacheRefresh,
 } from "@/lib/search/persistent-cache";
 import {
   PERSISTENT_SEARCH_MAX_ITEMS,
@@ -327,6 +329,15 @@ export async function canonicalSearchProducts(
       };
       const cached = await getCachedSearchResult(query, limit, cacheOptions);
       if (cached) return cached;
+
+      // Cold miss: serve the real Supabase catalog on a strict budget, then
+      // refresh the balanced live pool in the background. Only queries the DB
+      // genuinely cannot answer wait for the slower live build.
+      const fastPool = await getDatabaseFirstSearchPool(query, limit, cacheOptions);
+      if (fastPool.length > 0) {
+        scheduleSearchCacheRefresh(query, cacheOptions);
+        return fastPool;
+      }
       return buildAndCacheSearchResult(query, limit, cacheOptions);
     }
     // Gate-off delegation stays byte-identical to the legacy call shape: only
@@ -582,13 +593,26 @@ export async function searchResultsPagedSurface(
         PERSISTENT_SEARCH_MAX_ITEMS,
         cacheOptions,
       );
-      const pool =
-        cached ??
-        (await buildAndCacheSearchResult(
+      let pool = cached;
+      if (!pool) {
+        // Cold miss: paint from the real DB catalog immediately and let the
+        // balanced live pool refresh in the background. Fall back to the live
+        // build only when the DB has no genuine match for the query.
+        pool = await getDatabaseFirstSearchPool(
           trimmed,
           PERSISTENT_SEARCH_MAX_ITEMS,
           cacheOptions,
-        ));
+        );
+        if (pool.length > 0) {
+          scheduleSearchCacheRefresh(trimmed, cacheOptions);
+        } else {
+          pool = await buildAndCacheSearchResult(
+            trimmed,
+            PERSISTENT_SEARCH_MAX_ITEMS,
+            cacheOptions,
+          );
+        }
+      }
       return resolvePooledPagedResult({
         query: trimmed,
         pool,

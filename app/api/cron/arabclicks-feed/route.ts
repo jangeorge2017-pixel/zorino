@@ -4,6 +4,7 @@ import { runArabClicksFeedIngestion } from "@/lib/integration/arabclicks-feed";
 import { invalidateLowestPricesFromRoute } from "@/lib/revalidate";
 import { invalidateSearchCachesAfterSync } from "@/lib/search/cache-invalidation";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import { withBackgroundSyncLease } from "@/lib/sync/background-sync-mutex";
 
 /**
  * Manual / dry-run runner for the ArabClicks universal product feed.
@@ -31,7 +32,7 @@ function parseBool(raw: string | null): boolean | undefined {
   return undefined;
 }
 
-export async function GET(request: Request) {
+async function runArabClicksFeedCron(request: Request) {
   if (!authorizeCronRequest(request)) {
     return cronUnauthorizedResponse();
   }
@@ -63,6 +64,19 @@ export async function GET(request: Request) {
     { success: !result.error, ...result },
     { status: result.error ? 502 : 200 },
   );
+}
+
+export async function GET(request: Request) {
+  const lease = await withBackgroundSyncLease(() => runArabClicksFeedCron(request));
+  if (!lease.acquired) {
+    return NextResponse.json({
+      success: true,
+      skipped: true,
+      reason: lease.reason,
+      rssMb: lease.rssMb,
+    });
+  }
+  return lease.value;
 }
 
 export async function POST(request: Request) {

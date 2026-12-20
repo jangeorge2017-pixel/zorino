@@ -15,6 +15,7 @@ dotenv.config({ path: ".env.local" });
 dotenv.config({ path: ".env" });
 
 import { getIntegrationCredential } from "@/lib/integration/credentials";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 
 const TOKEN_URL = "https://api.admitad.com/token/";
 
@@ -125,7 +126,7 @@ export async function obtainAccessToken(): Promise<string> {
   let lastErr = "";
   for (const attempt of attempts) {
     try {
-      const resp = await fetch(TOKEN_URL, {
+      const resp = await fetchBounded(TOKEN_URL, {
         method: "POST",
         headers: attempt.headers,
         body: attempt.body,

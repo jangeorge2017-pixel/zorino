@@ -7,6 +7,11 @@ import {
   readBoundedCacheEntry,
   setBoundedCacheEntry,
 } from "@/lib/utils/bounded-map-cache";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
 
 // Arabic Unicode ranges for detection
 const ARABIC_UNICODE_RANGES = [
@@ -257,7 +262,7 @@ export async function translateText(
       params.set('source', sourceLang);
     }
 
-    const response = await fetch(`${translateConfig.baseUrl}?${params.toString()}`, {
+    const response = await fetchBounded(`${translateConfig.baseUrl}?${params.toString()}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -332,7 +337,7 @@ async function translateWithLibreTranslate(
 
   for (const endpoint of LIBRETRANSLATE_ENDPOINTS) {
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetchBounded(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -379,8 +384,8 @@ interface CacheEntry {
 }
 
 const translationCache = new Map<string, CacheEntry>();
-const TRANSLATION_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
-const TRANSLATION_CACHE_MAX_ENTRIES = 200;
+const TRANSLATION_CACHE_TTL = MEMORY_CACHE_TTL_MS;
+const TRANSLATION_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 
 function getCacheKey(text: string, targetLang: string, sourceLang?: string): string {
   const source = sourceLang || 'auto';

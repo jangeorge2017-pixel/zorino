@@ -1,3 +1,8 @@
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
+
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
@@ -26,14 +31,21 @@ export class DataLayerCache {
     }
 
     this.hits += 1;
+    this.store.delete(key);
+    this.store.set(key, entry);
     return entry.value as T;
   }
 
   set<T>(key: string, value: T, ttlMs: number): void {
     this.store.set(key, {
       value,
-      expiresAt: Date.now() + ttlMs,
+      expiresAt: Date.now() + Math.min(ttlMs, MEMORY_CACHE_TTL_MS),
     });
+    while (this.store.size > MEMORY_CACHE_MAX_ENTRIES) {
+      const oldest = this.store.keys().next().value;
+      if (oldest === undefined) break;
+      this.store.delete(oldest);
+    }
   }
 
   delete(key: string): void {

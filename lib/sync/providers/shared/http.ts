@@ -1,3 +1,5 @@
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
+
 export async function fetchJson<T>(
   url: string,
   init?: RequestInit & { timeoutMs?: number }
@@ -7,7 +9,7 @@ export async function fetchJson<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetchBounded(url, { ...init, signal: controller.signal });
     const text = await res.text();
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${text.slice(0, 300)}`);

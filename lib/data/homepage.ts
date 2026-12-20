@@ -1,3 +1,4 @@
+import { cache as reactCache } from "react";
 import { unstable_cache } from "next/cache";
 import { getCategories } from "@/services/categories";
 import {
@@ -92,68 +93,91 @@ function formatCurrency(amount: number, currencyCode: string): string {
 
 type DbFallbackDeal = TrendingDealCard & { providerKey: string; storeSlug: string; category?: string };
 
-async function getDbFallbackDeals(limit = 24): Promise<TrendingDealCard[]> {
-  try {
-    const supabase = createSupabaseAnonClient();
-    if (!supabase) return [];
-    const { data, error } = await supabase
-      .from("lowest_prices_today")
-      .select("id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency, category_slug, computed_at")
-      .gt("lowest_price", 0)
-      .like("image_url", "https://%")
-      .not("affiliate_url", "is", null)
-      .order("computed_at", { ascending: false })
-      .limit(Math.max(limit * 6, 96));
-    if (error || !data) return [];
+function mapProductRowToDeal(row: any): DbFallbackDeal | null {
+  const image = normalizeProductImageUrl(row.image_url);
+  if (!isUsableRemoteProductImageUrl(image) || image.startsWith("data:")) return null;
+  const price = Number(row.lowest_price ?? 0);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const rawOriginal = Number(row.original_price ?? 0);
+  const originalPrice = Number.isFinite(rawOriginal) && rawOriginal > price ? rawOriginal : price;
+  const discount = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
+  const name = String(row.product_name ?? "").trim();
+  if (!name) return null;
+  const destination = String(row.affiliate_url ?? row.external_url ?? "").trim();
+  if (!destination.startsWith("http")) return null;
+  const computedAt = Date.parse(String(row.computed_at ?? ""));
+  const updatedMins = Number.isFinite(computedAt) ? Math.max(0, Math.round((Date.now() - computedAt) / 60000)) : 60;
+  const providerKey = String(row.provider ?? row.store_name ?? "store").toLowerCase();
+  const productId = String(row.product_id ?? row.id ?? name).trim();
+  return {
+    id: productId,
+    productId,
+    name,
+    imageSrc: image,
+    emoji: "🛍️",
+    price,
+    originalPrice,
+    discount,
+    currency: String(row.currency ?? "USD").toUpperCase(),
+    store: String(row.store_name ?? row.provider ?? "Store"),
+    storeSlug: providerKey,
+    storeLogoSrc: "",
+    storeInitial: String(row.store_name ?? row.provider ?? "S").slice(0, 2).toUpperCase(),
+    rating: 0,
+    reviews: 0,
+    category: String(row.category_slug ?? row.model_key ?? "general"),
+    updatedMins,
+    priceHistory: [originalPrice, price],
+    affiliateUrl: destination,
+    providerKey,
+  };
+}
 
-    const seen = new Set<string>();
-    const out: DbFallbackDeal[] = [];
-    for (const row of data as any[]) {
-      const image = normalizeProductImageUrl(row.image_url);
-      if (!isUsableRemoteProductImageUrl(image)) continue;
-      if (image.startsWith("data:")) continue;
-      const price = Number(row.lowest_price ?? 0);
-      if (!Number.isFinite(price) || price <= 0) continue;
-      const original = Number(row.original_price ?? 0);
-      const originalPrice = Number.isFinite(original) && original > price ? original : price;
-      const discount = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
-      const name = String(row.product_name ?? "").trim();
-      if (!name) continue;
-      const key = String(row.product_id ?? row.id ?? name).toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const destination = String(row.affiliate_url || row.external_url || "").trim();
-      if (!destination.startsWith("https://")) continue;
-      const computedAt = Date.parse(String(row.computed_at ?? ""));
-      const updatedMins = Number.isFinite(computedAt) ? Math.max(0, Math.round((Date.now() - computedAt) / 60000)) : 60;
-      const providerKey = String(row.provider ?? row.store_name ?? "store").toLowerCase();
-      out.push({
-        id: String(row.id ?? row.product_id ?? key),
-        productId: String(row.product_id ?? row.id ?? key),
-        name,
-        imageSrc: image,
-        emoji: "🛍️",
-        price,
-        originalPrice,
-        discount,
-        currency: String(row.currency ?? "USD").toUpperCase(),
-        store: String(row.store_name ?? row.provider ?? "Store"),
-        storeSlug: providerKey,
-        storeLogoSrc: "",
-        storeInitial: String(row.store_name ?? row.provider ?? "S").slice(0, 2).toUpperCase(),
-        rating: 0,
-        reviews: 0,
-        category: String((row as any).category_slug ?? "general"),
-        updatedMins,
-        priceHistory: [originalPrice, price],
-        affiliateUrl: destination,
-        providerKey,
-      });
+const getDbFallbackDealsCached = reactCache(
+  async (limit: number): Promise<TrendingDealCard[]> => {
+    try {
+      const supabase = createSupabaseAnonClient();
+      if (!supabase) return [];
+
+      const selectCols =
+        "id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency, model_key, computed_at, discount_percent";
+      const rowLimit = Math.min(Math.max(limit, 24), 40);
+
+      const runQuery = (orderBy: "discount_percent" | "id") =>
+        supabase
+          .from("lowest_prices_today")
+          .select(selectCols)
+          .gt("lowest_price", 0)
+          .not("image_url", "is", null)
+          .neq("image_url", "")
+          .order(orderBy, { ascending: false, nullsFirst: false })
+          .limit(rowLimit);
+
+      const attempts: Array<"discount_percent" | "id"> = ["discount_percent", "id"];
+      const seen = new Set<string>();
+      const out: DbFallbackDeal[] = [];
+      for (const orderBy of attempts) {
+        const { data, error } = await runQuery(orderBy);
+        if (error || !data) continue;
+        for (const row of data as any[]) {
+          const deal = mapProductRowToDeal(row);
+          if (!deal) continue;
+          const key = String(deal.productId ?? deal.id).toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push(deal);
+        }
+        if (out.length >= limit) break;
+      }
+      return distributeByStore(out, limit);
+    } catch {
+      return [];
     }
-    return distributeByStore(out, limit);
-  } catch {
-    return [];
-  }
+  },
+);
+
+async function getDbFallbackDeals(limit = 24): Promise<TrendingDealCard[]> {
+  return getDbFallbackDealsCached(limit);
 }
 
 function distributeByStore(items: DbFallbackDeal[], limit: number): TrendingDealCard[] {
@@ -273,9 +297,14 @@ export async function getTrendingDeals(limit = 4): Promise<TrendingDealCard[]> {
 
 /** Top coupons for homepage. */
 export async function getTopCouponsForHomepage(limit = 4): Promise<TopCouponCard[]> {
-  const { data, error } = await loadTopCouponsCached(limit);
-  if (error || !data) return [];
-  return data.map(couponToCard);
+  try {
+    const { data, error } = await loadTopCouponsCached(limit);
+    if (error || !Array.isArray(data)) return [];
+    return data.map(couponToCard);
+  } catch (error) {
+    console.error("[homepage] top coupons failed:", error);
+    return [];
+  }
 }
 
 /**
@@ -386,8 +415,18 @@ export async function getHomepageCategories(): Promise<HomepageCategoryItem[]> {
     return withFallbackCategories([]);
   }
 
-  const { data, error } = await loadCategoriesCached();
-  if (error || data.length === 0) return withFallbackCategories([]);
+  let data: Awaited<ReturnType<typeof loadCategoriesCached>>["data"] = [];
+  try {
+    const result = await loadCategoriesCached();
+    if (result.error || !Array.isArray(result.data)) {
+      return withFallbackCategories([]);
+    }
+    data = result.data;
+  } catch (error) {
+    console.error("[homepage] categories failed:", error);
+    return withFallbackCategories([]);
+  }
+  if (data.length === 0) return withFallbackCategories([]);
 
   return withFallbackCategories(
     data.map((category, index) => ({

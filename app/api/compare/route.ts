@@ -1,5 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import {
+  logMemoryUsage,
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+  shouldSkipLiveFetch,
+} from "@/lib/memory-guard";
 import { compareProductsForQuery } from "@/lib/data/multi-store-comparison";
+import { enqueueBackgroundTask } from "@/lib/utils/background-tasks";
 import type { CompareOffer, CompareProductResult } from "@/services/compare";
 
 export const maxDuration = 60;
@@ -7,8 +14,8 @@ export const maxDuration = 60;
 const MAX_QUERY_LENGTH = 120;
 const MAX_COMPARE_GROUPS = 4;
 const DEFAULT_COMPARE_GROUPS = 3;
-const COMPARE_API_CACHE_TTL_MS = 5 * 60_000;
-const COMPARE_API_CACHE_MAX_ENTRIES = 25;
+const COMPARE_API_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
+const COMPARE_API_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 
 type SlimOffer = {
   id: string;
@@ -81,7 +88,7 @@ function compareJson(body: CompareResponse): NextResponse {
   const response = NextResponse.json(body);
   response.headers.set(
     "Cache-Control",
-    "public, s-maxage=120, stale-while-revalidate=300",
+    "public, s-maxage=300, stale-while-revalidate=600",
   );
   response.headers.set(
     "Vary",
@@ -128,6 +135,7 @@ function slimCompareProduct(result: CompareProductResult): SlimCompareProduct {
 }
 
 export async function GET(req: NextRequest) {
+  logMemoryUsage("api-compare:start");
   const url = new URL(req.url);
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, MAX_QUERY_LENGTH);
   if (!query) return compareJson({ query: "", total: 0, products: [] });
@@ -142,13 +150,35 @@ export async function GET(req: NextRequest) {
   if (cached) return compareJson(cached);
 
   try {
-    const results = await compareProductsForQuery(query, limit);
+    // Fast first paint: strict-timeout DB-only comparison. The full store
+    // fan-out (per-store slices + live top-up) runs after the response and
+    // replaces the cached body once it has more genuine offers.
+    const results = await compareProductsForQuery(query, limit, { fast: true });
     const body: CompareResponse = {
       query,
       total: results.length,
       products: results.map(slimCompareProduct),
     };
     writeCompareApiCache(cacheKey, body);
+
+    try {
+      if (!shouldSkipLiveFetch()) {
+        after(() => {
+          enqueueBackgroundTask(`compare-warm:${cacheKey}`, async () => {
+          const full = await compareProductsForQuery(query, limit);
+          if (full.length < body.total) return;
+          writeCompareApiCache(cacheKey, {
+            query,
+            total: full.length,
+            products: full.map(slimCompareProduct),
+          });
+          });
+        });
+      }
+    } catch {
+      // No request scope — skip the warm-up.
+    }
+
     return compareJson(body);
   } catch (error) {
     console.error("[api/compare] Comparison failed:", error);

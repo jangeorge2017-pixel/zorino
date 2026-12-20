@@ -1,6 +1,10 @@
 import { normalizeArabicText } from "@/lib/search/text-normalization";
 import { translateWithCache } from "@/lib/search/translation";
 import { setBoundedCacheEntry } from "@/lib/utils/bounded-map-cache";
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
 
 export type ArabicSearchExpansion = {
   english: string[];
@@ -8,8 +12,8 @@ export type ArabicSearchExpansion = {
 };
 
 const ARABIC_RE = /[\u0600-\u06FF]/;
-const DYNAMIC_CACHE_LIMIT = 500;
-const DYNAMIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const DYNAMIC_CACHE_LIMIT = MEMORY_CACHE_MAX_ENTRIES;
+const DYNAMIC_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
 const DYNAMIC_TRANSLATION_TIMEOUT_MS = 120;
 
 const TRANSLITERATION: Readonly<Record<string, string>> = {

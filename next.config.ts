@@ -45,6 +45,7 @@ const devOnlyImagePatterns = isProduction
 const nextConfig: NextConfig = {
   output: "standalone",
   productionBrowserSourceMaps: false,
+  cacheMaxMemorySize: 16 * 1024 * 1024,
   typescript: {
     ignoreBuildErrors: true,
   },

@@ -1,3 +1,4 @@
+import { MEMORY_CACHE_TTL_MS } from "@/lib/memory-guard";
 import type { AdmitadFeedConfig } from "./types";
 import type { AdmitadMerchantProgram } from "./merchant-discovery";
 
@@ -320,6 +321,6 @@ export const ADMITAD_FEEDS = feedUrl
 export const ADMITAD_PROVIDER_ID = "admitad" as const;
 
 /** How long parsed feed products stay in memory (ms). */
-export const FEED_CACHE_TTL_MS = 30 * 60 * 1000;
+export const FEED_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
 
 export { type AdmitadFeedConfig } from "./types";

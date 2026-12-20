@@ -14,6 +14,11 @@ import { classifyListingCondition } from "@/lib/search/condition-diversity";
 import { AMAZON_EG_SEED_LINKS } from "@/lib/amazon-eg/seed-links";
 import { toLatinNumerals } from "@/lib/international/arabic-numerals";
 import { setBoundedCacheEntry } from "@/lib/utils/bounded-map-cache";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
 
 /**
  * Amazon Egypt search connector.
@@ -100,7 +105,7 @@ async function fetchEgProductsByAsins(asins: string[]): Promise<Map<string, EGRa
 
   for (const asin of asins) {
     try {
-      const response = await fetch("https://creatorsapi.amazon/catalog/v1/getItems", {
+      const response = await fetchBounded("https://creatorsapi.amazon/catalog/v1/getItems", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -184,9 +189,9 @@ async function fetchEgProductsByAsins(asins: string[]): Promise<Map<string, EGRa
   return results;
 }
 
-const AMAZON_EG_CACHE_TTL_MS = 10 * 60_000;
-const AMAZON_EG_CACHE_STALE_MS = 60 * 60_000;
-const AMAZON_EG_CACHE_MAX_ENTRIES = 50;
+const AMAZON_EG_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
+const AMAZON_EG_CACHE_STALE_MS = MEMORY_CACHE_TTL_MS;
+const AMAZON_EG_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 const amazonEgSearchCache = new Map<
   string,
   { items: RawProviderListing[]; fetchedAt: number; expiresAt: number }

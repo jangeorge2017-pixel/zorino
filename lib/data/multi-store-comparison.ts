@@ -1,3 +1,8 @@
+import {
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+  shouldSkipLiveFetch,
+} from "@/lib/memory-guard";
 import type { CompareProductResult, CompareOffer } from "@/services/compare";
 import type { SearchResultItem } from "@/lib/data/homepage";
 import type { Product } from "@/lib/types/entities";
@@ -610,8 +615,8 @@ type EnrichedEntry = {
   expiresAt: number;
 };
 
-const ENRICH_TTL_MS = 10 * 60 * 1000;
-const ENRICH_CACHE_MAX_ENTRIES = 200;
+const ENRICH_TTL_MS = MEMORY_CACHE_TTL_MS;
+const ENRICH_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 const enrichCache = new Map<string, EnrichedEntry>();
 
 function cacheKey(result: CompareProductResult): string {
@@ -863,7 +868,27 @@ async function loadPerStoreCompareSlices(
   }
 }
 
-async function loadCompareRowsFromDatabase(query: string, limit: number): Promise<SearchResultItem[]> {
+function withCompareTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: T,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  }) as Promise<T>;
+}
+
+async function loadCompareRowsFromDatabase(
+  query: string,
+  limit: number,
+  options: { includeSlices?: boolean; timeoutMs?: number } = {},
+): Promise<SearchResultItem[]> {
   const tokens = compareTokens(query);
   const tokenFilter = buildStrictAllTokenFilter(query);
   if (!tokenFilter) return [];
@@ -881,18 +906,27 @@ async function loadCompareRowsFromDatabase(query: string, limit: number): Promis
     : "";
   const combined = modelFilter ? `${tokenFilter},${modelFilter}` : tokenFilter;
 
-  const fetchLimit = Math.min(1000, Math.max(limit, 400));
-  const [primaryRows, sliceRows] = await Promise.all([
-    fetchCompareRows(combined, fetchLimit).then(async (rows) => {
+  const fast = options.timeoutMs !== undefined;
+  const fetchLimit = fast
+    ? Math.min(400, Math.max(limit, 120))
+    : Math.min(1000, Math.max(limit, 400));
+  const primaryPromise = fetchCompareRows(combined, fetchLimit).then(
+    async (rows) => {
       if (rows.length === 0 && modelFilter) {
         // The nested OR is unusual across PostgREST versions; fall back to the
         // token-only filter rather than returning an empty comparison.
         return fetchCompareRows(tokenFilter, fetchLimit);
       }
       return rows;
-    }),
-    loadPerStoreCompareSlices(query),
-  ]);
+    },
+  );
+  const primaryRows = fast
+    ? await withCompareTimeout(primaryPromise, options.timeoutMs!, [])
+    : await primaryPromise;
+  const sliceRows =
+    options.includeSlices === false
+      ? []
+      : await loadPerStoreCompareSlices(query);
   const rows = [...primaryRows, ...sliceRows];
 
   const seen = new Set<string>();
@@ -911,13 +945,16 @@ async function loadCompareRowsFromDatabase(query: string, limit: number): Promis
 export async function collectMatchingListingsAcrossStores(
   query: string,
   limit = 60,
+  options: { includeSlices?: boolean; timeoutMs?: number } = {},
 ): Promise<SearchResultItem[]> {
   const targetFingerprint = extractProductFingerprint(query);
   const hasFingerprintIdentity = Boolean(
     targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
   );
   const tokens = compareTokens(query);
-  const source = await loadCompareRowsFromDatabase(query, limit).catch(() => [] as SearchResultItem[]);
+  const source = await loadCompareRowsFromDatabase(query, limit, options).catch(
+    () => [] as SearchResultItem[],
+  );
 
   const seen = new Set<string>();
   const matched: SearchResultItem[] = [];
@@ -1020,8 +1057,8 @@ function summarizeCompareGroup(
   };
 }
 
-const COMPARE_QUERY_CACHE_TTL_MS = 5 * 60_000;
-const COMPARE_QUERY_CACHE_MAX_ENTRIES = 25;
+const COMPARE_QUERY_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
+const COMPARE_QUERY_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 
 type CompareQueryCacheEntry = {
   results: CompareProductResult[];
@@ -1136,9 +1173,11 @@ function selectRepresentative(
 export async function compareProductsForQuery(
   query: string,
   maxGroups = 6,
+  options: { fast?: boolean } = {},
 ): Promise<CompareProductResult[]> {
   const target = query.trim();
   if (!target) return [];
+  const fast = options.fast === true;
 
   const cacheKey = `${target.toLowerCase()}|${maxGroups}`;
   const cached = readCompareQueryCache(cacheKey);
@@ -1151,7 +1190,13 @@ export async function compareProductsForQuery(
   const translatedQuery =
     translated?.searchQuery || translated?.translatedQuery || target;
   const searchQuery = cleanCompareQuery(translatedQuery) || translatedQuery;
-  const primaryCandidates = await collectMatchingListingsAcrossStores(searchQuery, 60);
+  const primaryCandidates = await collectMatchingListingsAcrossStores(
+    searchQuery,
+    fast ? 30 : 60,
+    fast
+      ? { includeSlices: false, timeoutMs: 1_200 }
+      : {},
+  );
   const targetFingerprint = extractProductFingerprint(searchQuery);
   const fallbackQuery = buildTierTwoCompareQuery(targetFingerprint);
 
@@ -1205,7 +1250,12 @@ export async function compareProductsForQuery(
   const distinctQualifiedStores = (items: readonly SearchResultItem[]): number =>
     new Set(items.filter(qualifyItem).map(storeKeyOf).filter(Boolean)).size;
 
-  if (distinctQualifiedStores(candidates) < 3 && fallbackQuery && fallbackQuery !== searchQuery) {
+  if (
+    !fast &&
+    distinctQualifiedStores(candidates) < 3 &&
+    fallbackQuery &&
+    fallbackQuery !== searchQuery
+  ) {
     const fallbackCandidates = await collectMatchingListingsAcrossStores(fallbackQuery, 60);
     const merged = new Map<string, SearchResultItem>();
     for (const item of [...primaryCandidates, ...fallbackCandidates]) {
@@ -1220,7 +1270,11 @@ export async function compareProductsForQuery(
   // offer a genuine multi-store comparison. Qualification above already strips
   // accessories and cross-model noise, so this triggers on *real* store count.
   // The fan-out is fully parallel and per-provider timeout-bounded.
-  if (distinctQualifiedStores(candidates) < LIVE_MULTI_STORE_MIN_STORES) {
+  if (
+    !fast &&
+    !shouldSkipLiveFetch() &&
+    distinctQualifiedStores(candidates) < LIVE_MULTI_STORE_MIN_STORES
+  ) {
     try {
       const live = await fetchLiveMultiStoreFallback(searchQuery, {
         originalQuery: target,
@@ -1353,6 +1407,9 @@ export async function compareProductsForQuery(
   }
 
   const results = selected.map((entry) => entry.result);
-  writeCompareQueryCache(cacheKey, results);
+  // The fast path is a first-paint approximation; caching it would starve the
+  // background full comparison (which checks this cache first) of the chance to
+  // store the richer, multi-store result.
+  if (!fast) writeCompareQueryCache(cacheKey, results);
   return results;
 }

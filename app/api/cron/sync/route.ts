@@ -6,6 +6,7 @@ import { runProviderStepsParallel } from "@/lib/cron/provider-steps";
 import { finishCronRun, startCronRun } from "@/lib/cron/heartbeat";
 import { invalidateSearchCachesAfterSync } from "@/lib/search/cache-invalidation";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import { withBackgroundSyncLease } from "@/lib/sync/background-sync-mutex";
 
 /**
  * Dedicated heavy-sync cron window (second Vercel Hobby cron slot).
@@ -28,7 +29,7 @@ export const maxDuration = 60;
 // CRON_SYNC_STEP_BUDGET_MS on Render for longer windows.
 const SYNC_STEP_BUDGET_MS = stepBudgetMs("CRON_SYNC_STEP_BUDGET_MS", 20_000);
 
-export async function GET(request: Request) {
+async function runSyncCron(request: Request) {
   if (!authorizeCronRequest(request)) {
     return cronUnauthorizedResponse();
   }
@@ -118,6 +119,19 @@ export async function GET(request: Request) {
     force,
     results,
   });
+}
+
+export async function GET(request: Request) {
+  const lease = await withBackgroundSyncLease(() => runSyncCron(request));
+  if (!lease.acquired) {
+    return NextResponse.json({
+      success: true,
+      skipped: true,
+      reason: lease.reason,
+      rssMb: lease.rssMb,
+    });
+  }
+  return lease.value;
 }
 
 export async function POST(request: Request) {

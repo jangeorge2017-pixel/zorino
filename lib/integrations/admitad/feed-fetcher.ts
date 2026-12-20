@@ -1,3 +1,8 @@
+import {
+  MAX_HTTP_RESPONSE_BYTES,
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+} from "@/lib/memory-guard";
 import type { AdmitadFeedOffer } from "./types";
 import { getAllAdmitadFeeds, FEED_CACHE_TTL_MS } from "./config";
 
@@ -7,7 +12,8 @@ type CachedFeed = {
 };
 
 const feedCache = new Map<string, CachedFeed>();
-const FEED_CACHE_MAX_ENTRIES = 200;
+const FEED_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
+const EFFECTIVE_FEED_TTL_MS = Math.min(FEED_CACHE_TTL_MS, MEMORY_CACHE_TTL_MS);
 
 function setCachedFeed(slug: string, feed: CachedFeed): void {
   if (!feedCache.has(slug) && feedCache.size >= FEED_CACHE_MAX_ENTRIES) {
@@ -54,7 +60,7 @@ function downloadFeed(
 /** Check if any feed has been loaded into memory (non-blocking). */
 export function isAdmitadFeedReady(): boolean {
   for (const cached of feedCache.values()) {
-    if (Date.now() - cached.fetchedAt < FEED_CACHE_TTL_MS) {
+    if (Date.now() - cached.fetchedAt < EFFECTIVE_FEED_TTL_MS) {
       return true;
     }
   }
@@ -224,10 +230,16 @@ export async function fetchFeedOffersFromUrl(
     throw new Error("Admitad feed: response body is null");
   }
 
+  const declaredLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_HTTP_RESPONSE_BYTES) {
+    throw new Error(`Admitad feed too large (${declaredLength} bytes)`);
+  }
+
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   const offers = new Map<string, AdmitadFeedOffer>();
   let buffer = "";
+  let bytes = 0;
 
   const consumeBuffer = () => {
     const offerRegex = /<(?:offer\s+id="\d+"[^>]*|entry)>[\s\S]*?<\/(?:offer|entry)>/g;
@@ -250,6 +262,8 @@ export async function fetchFeedOffersFromUrl(
       if (offers.size >= maxOffers) break;
       const { done, value } = await reader.read();
       if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_HTTP_RESPONSE_BYTES) break;
       buffer += decoder.decode(value, { stream: true });
       consumeBuffer();
     }
@@ -308,7 +322,7 @@ export async function fetchAdmitadFeedProducts(
   await Promise.all(
     candidates.map(async (feed, index) => {
       const cached = feedCache.get(feed.slug);
-      if (cached && Date.now() - cached.fetchedAt < FEED_CACHE_TTL_MS) {
+      if (cached && Date.now() - cached.fetchedAt < EFFECTIVE_FEED_TTL_MS) {
         results[index] = {
           offers: cached.offers,
           feedName: feed.name,

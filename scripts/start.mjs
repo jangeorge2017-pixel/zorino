@@ -12,7 +12,9 @@ const requestedMb = Number(
   process.env.ZORINO_MAX_OLD_SPACE_MB ?? process.env.MAX_OLD_SPACE_MB,
 );
 const maxOldSpaceMb =
-  Number.isFinite(requestedMb) && requestedMb > 0 ? Math.floor(requestedMb) : 400;
+  Number.isFinite(requestedMb) && requestedMb > 0
+    ? Math.min(300, Math.floor(requestedMb))
+    : 300;
 const nodeOptions = `--max-old-space-size=${maxOldSpaceMb}`;
 console.log(`[start] NODE_OPTIONS=${nodeOptions}`);
 

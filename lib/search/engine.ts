@@ -1,3 +1,4 @@
+import { shouldSkipLiveFetch } from "@/lib/memory-guard";
 import { hydrateIntegrationCredentials } from "@/lib/integration/credentials";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
 import { PRODUCTION_PROVIDER_IDS } from "@/lib/integration/constants";
@@ -523,7 +524,7 @@ async function fetchProvidersInParallel(
   allRaw: RawProviderListing[];
   providerStats: SearchEngineResult["providers"];
 }> {
-  if (isWebSupabaseOnly()) {
+  if (isWebSupabaseOnly() || shouldSkipLiveFetch()) {
     return { allRaw: [], providerStats: [] };
   }
 

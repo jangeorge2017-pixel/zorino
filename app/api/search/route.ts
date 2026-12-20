@@ -1,5 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import {
+  logMemoryUsage,
+  MEMORY_CACHE_MAX_ENTRIES,
+  MEMORY_CACHE_TTL_MS,
+  shouldSkipLiveFetch,
+} from "@/lib/memory-guard";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
+import { enqueueBackgroundTask } from "@/lib/utils/background-tasks";
 import { fetchLiveMultiStoreFallback, LIVE_MULTI_STORE_MIN_STORES } from "@/lib/search/live-store-fallback";
 import type { CurrencyCode } from "@/lib/international/config";
 import { isSupportedCountry, type CountryCode } from "@/lib/international/config";
@@ -17,11 +24,12 @@ import { combinedSearchTokens } from "@/lib/integration/word-match-filter";
 export const maxDuration = 30;
 
 const MAX_QUERY_LENGTH = 120;
-const SEARCH_API_CACHE_TTL_MS = 15 * 60_000;
-const SEARCH_API_CACHE_MAX_ENTRIES = 60;
-const SEARCH_TIMEOUT_MS = 2500;
-const SEARCH_PER_STORE_LIMIT = 20;
-const SEARCH_MAX_STORES = 24;
+const SEARCH_API_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
+const SEARCH_API_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
+const SEARCH_DB_TIMEOUT_MS = 1_500;
+const LIVE_FALLBACK_TIMEOUT_MS = 2_000;
+const SEARCH_DB_ROW_LIMIT = 160;
+const SEARCH_LIVE_FALLBACK_MIN_STORES = LIVE_MULTI_STORE_MIN_STORES;
 const SEARCH_ROW_SELECT =
   "id,product_name,product_name_normalized,lowest_price,original_price,store_name,provider,image_url,affiliate_url,external_url,category,currency,country_code";
 
@@ -55,7 +63,10 @@ function writeSearchApiCache(key: string, body: unknown): void {
 
 function searchJson(body: unknown): NextResponse {
   const response = NextResponse.json(body);
-  response.headers.set("Cache-Control", "public, s-maxage=120, stale-while-revalidate=300");
+  response.headers.set(
+    "Cache-Control",
+    "public, s-maxage=300, stale-while-revalidate=600",
+  );
   response.headers.set(
     "Vary",
     "Cookie, x-vercel-ip-country, cf-ipcountry, x-country-code, cloudfront-viewer-country, accept-language",
@@ -204,28 +215,15 @@ function getCountry(req: NextRequest, url: URL): CountryCode {
   return detected === "US" && !headerCountry ? "EG" : detected;
 }
 
-const DB_PROVIDER_IDS = [
-  "admitad","amazon-eg","amazon","raneen","btech","noon","ebay","aliexpress","carrefour","jumia","temu","twob","dubaiphone","eldokan","cjdropshipping"
-];
-
-async function listActiveStores(): Promise<string[]> {
-  const supabase = createSupabaseAnonClient();
-  if (!supabase) return DB_PROVIDER_IDS;
-  // Sample across providers by probing known IDs (cheap, avoids biased first-page sample).
-  const checks = await Promise.allSettled(DB_PROVIDER_IDS.map(async (provider) => {
-    const res = await withTimeout(
-      Promise.resolve(supabase.from("lowest_prices_today").select("provider").eq("provider", provider).limit(1)),
-      1200,
-      { data: [] as Array<{ provider?: string }>, error: null } as never,
-    );
-    const rows = (res as { data?: Array<{ provider?: string }> }).data ?? [];
-    return rows.length > 0 ? provider : null;
-  }));
-  const found = checks.map((r) => (r.status === "fulfilled" ? r.value : null)).filter((v): v is string => Boolean(v));
-  return found.length > 0 ? found : DB_PROVIDER_IDS;
-}
-
-async function queryStoreRows(store: string, searchQuery: string, originalQuery: string): Promise<SearchRow[]> {
+/**
+ * DB-first read: ONE indexed Supabase query for the whole query, ordered by
+ * price. The old per-provider fan-out (15+ round trips plus store probes) was
+ * the main source of slow searches and cold-start spikes.
+ */
+async function querySearchRowsFromDatabase(
+  searchQuery: string,
+  originalQuery: string,
+): Promise<SearchRow[]> {
   const supabase = createSupabaseAnonClient();
   if (!supabase) return [];
   const tokens = [...new Set(combinedSearchTokens(searchQuery, originalQuery))]
@@ -237,11 +235,11 @@ async function queryStoreRows(store: string, searchQuery: string, originalQuery:
   let req = supabase
     .from("lowest_prices_today")
     .select(SEARCH_ROW_SELECT)
-    .eq("provider", store)
     .not("image_url", "is", null)
     .neq("image_url", "")
     .gt("lowest_price", 0)
-    .limit(SEARCH_PER_STORE_LIMIT);
+    .order("lowest_price", { ascending: true })
+    .limit(SEARCH_DB_ROW_LIMIT);
 
   // AND all significant tokens; OR spelling variants for each token.
   for (const token of tokens.slice(0, 4)) {
@@ -249,57 +247,40 @@ async function queryStoreRows(store: string, searchQuery: string, originalQuery:
     if (variants.length === 1) {
       req = req.ilike("product_name", `%${variants[0]}%`);
     } else {
-      req = req.or(variants.map((v) => `product_name.ilike.%${escapeIlike(v)}%`).join(","));
+      req = req.or(
+        variants.map((v) => `product_name.ilike.%${escapeIlike(v)}%`).join(","),
+      );
     }
   }
 
-  const result = await withTimeout(Promise.resolve(req), SEARCH_TIMEOUT_MS, { data: [], error: new Error("timeout") } as never);
+  const result = await withTimeout(Promise.resolve(req), SEARCH_DB_TIMEOUT_MS, {
+    data: [],
+    error: new Error("timeout"),
+  } as never);
   const { data, error } = result as { data?: SearchRow[] | null; error?: unknown };
   if (error || !Array.isArray(data)) return [];
   return data as SearchRow[];
 }
 
-async function querySearchRows(searchQuery: string, originalQuery: string): Promise<SearchRow[]> {
-  const providers = await listActiveStores();
-  if (providers.length === 0) {
-    const supabase = createSupabaseAnonClient();
-    if (!supabase) return [];
-    const tokens = [...new Set(combinedSearchTokens(searchQuery, originalQuery))].map(escapeIlike).filter((t) => t.length > 1).slice(0, 6);
-    let req = supabase.from("lowest_prices_today").select(SEARCH_ROW_SELECT).not("image_url","is",null).neq("image_url","").gt("lowest_price",0).limit(120);
-    for (const token of tokens.slice(0, 4)) req = req.ilike("product_name", `%${token}%`);
-    const { data } = await withTimeout(Promise.resolve(req), SEARCH_TIMEOUT_MS, { data: [] } as never);
-    return ((data as SearchRow[] | null) ?? []);
-  }
-  const settled = await Promise.allSettled(providers.map((store) => queryStoreRows(store, searchQuery, originalQuery)));
-  return settled.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-}
+type AssembleSearchArgs = {
+  rows: SearchRow[];
+  trimmed: string;
+  searchQuery: string;
+  category: string;
+  limit: number;
+  country: CountryCode;
+  currencyCode: CurrencyCode;
+};
 
-export async function GET(req: NextRequest) {
-  const started = Date.now();
-  const url = new URL(req.url);
-  const category = (url.searchParams.get("category") ?? "").trim().toLowerCase();
-  const categoryQuery = category ? getCategorySearchKeyword(category) : "";
-  const q = (url.searchParams.get("q") ?? categoryQuery).slice(0, MAX_QUERY_LENGTH);
-  const requestedLimit = Number(url.searchParams.get("limit") ?? String(SEARCH_ENGINE_DEFAULTS.PAGE_SIZE));
-  const limit = Number.isFinite(requestedLimit)
-    ? Math.min(Math.max(1, Math.floor(requestedLimit)), SEARCH_ENGINE_DEFAULTS.PAGE_SIZE)
-    : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE;
+async function assembleSearchProducts(
+  args: AssembleSearchArgs,
+): Promise<{
+  products: Array<Record<string, unknown>>;
+  source: "database" | "hybrid-live";
+}> {
+  const { rows, trimmed, searchQuery, category, limit, country, currencyCode } =
+    args;
 
-  if (!q.trim()) return searchJson({ products: [], total: 0, storeCounts: {}, latencyMs: Date.now() - started });
-
-  const trimmed = q.trim();
-  const { translatedQuery, wasTranslated } = await translateSearchQuery(trimmed);
-  const searchQuery = translatedQuery || trimmed;
-  const country = getCountry(req, url);
-  const currencyCode = resolveCurrencyForRequest(req, country) as CurrencyCode;
-
-  const cacheKey = [trimmed.toLowerCase(), category, limit, country, currencyCode, "db-v4-fair"].join("|");
-  const cachedBody = readSearchApiCache(cacheKey);
-  if (cachedBody) {
-    return searchJson({ ...(cachedBody as object), cache: "hit", latencyMs: Date.now() - started });
-  }
-
-  const rows = await querySearchRows(searchQuery, trimmed);
   const strictTokens = strictQueryTokens(`${trimmed} ${searchQuery}`);
   const mapped = rows
     .map((row) => rowToSearchProduct(row, currencyCode))
@@ -311,15 +292,54 @@ export async function GET(req: NextRequest) {
       return true;
     });
 
-  const categoryItems = category ? filterProductsForCategory(mapped as never, category) as typeof mapped : mapped;
-  const merged: Array<Record<string, unknown>> = categoryItems as unknown as Array<Record<string, unknown>>;
+  const categoryItems = category
+    ? (filterProductsForCategory(mapped as never, category) as typeof mapped)
+    : mapped;
+  const merged: Array<Record<string, unknown>> =
+    categoryItems as unknown as Array<Record<string, unknown>>;
   let source: "database" | "hybrid-live" = "database";
-  const distinctDbStores = () => new Set(merged.map((row) => String((row as { storeSlug?: string; provider?: string }).storeSlug ?? (row as { provider?: string }).provider ?? (row as { store?: string }).store ?? "unknown").toLowerCase())).size;
-  if (trimmed.length >= 2 && distinctDbStores() < LIVE_MULTI_STORE_MIN_STORES) {
+  const distinctDbStores = () =>
+    new Set(
+      merged.map((row) =>
+        String(
+          (row as { storeSlug?: string; provider?: string }).storeSlug ??
+            (row as { provider?: string }).provider ??
+            (row as { store?: string }).store ??
+            "unknown",
+        ).toLowerCase(),
+      ),
+    ).size;
+
+  if (
+    !shouldSkipLiveFetch() &&
+    trimmed.length >= 2 &&
+    distinctDbStores() < SEARCH_LIVE_FALLBACK_MIN_STORES
+  ) {
     try {
-      const live = await fetchLiveMultiStoreFallback(trimmed, { originalQuery: trimmed, maxItems: limit });
+      const live = await withTimeout(
+        fetchLiveMultiStoreFallback(trimmed, {
+          originalQuery: trimmed,
+          maxItems: limit,
+        }),
+        LIVE_FALLBACK_TIMEOUT_MS,
+        {
+          items: [],
+          listings: [],
+          providers: [],
+        } as Awaited<ReturnType<typeof fetchLiveMultiStoreFallback>>,
+      );
       if (live.items.length > 0) {
-        const seenNames = new Set(merged.map((row) => normalizeText(String((row as { title?: string; name?: string }).title ?? (row as { name?: string }).name ?? ""))));
+        const seenNames = new Set(
+          merged.map((row) =>
+            normalizeText(
+              String(
+                (row as { title?: string; name?: string }).title ??
+                  (row as { name?: string }).name ??
+                  "",
+              ),
+            ),
+          ),
+        );
         for (const item of live.items) {
           const key = normalizeText(item.name);
           if (!key || seenNames.has(key)) continue;
@@ -356,31 +376,172 @@ export async function GET(req: NextRequest) {
 
   const balanced = interleaveByStoreRoundRobin(
     merged as unknown as Record<string, unknown>[],
-    (row) => `${normalizeText(String((row as { storeSlug?: string; provider?: string }).storeSlug ?? (row as { provider?: string }).provider ?? (row as { store?: string }).store ?? "unknown"))}|${normalizeText(String((row as { store?: string }).store ?? "unknown"))}`,
+    (row) =>
+      `${normalizeText(
+        String(
+          (row as { storeSlug?: string; provider?: string }).storeSlug ??
+            (row as { provider?: string }).provider ??
+            (row as { store?: string }).store ??
+            "unknown",
+        ),
+      )}|${normalizeText(
+        String((row as { store?: string }).store ?? "unknown"),
+      )}`,
     limit,
     SEARCH_API_ROUND_ROBIN_MAX_PER_STORE,
   ) as unknown as typeof merged;
 
+  return { products: balanced, source };
+}
+
+function countProductsByStore(
+  products: readonly Record<string, unknown>[],
+): Record<string, number> {
   const storeCounts: Record<string, number> = {};
-  for (const product of balanced) {
+  for (const product of products) {
     const p = product as { storeSlug?: string; provider?: string; store?: string };
-    const key = String(p.storeSlug ?? p.provider ?? p.store ?? "unknown").trim().toLowerCase() || "unknown";
+    const key =
+      String(p.storeSlug ?? p.provider ?? p.store ?? "unknown")
+        .trim()
+        .toLowerCase() || "unknown";
     storeCounts[key] = (storeCounts[key] ?? 0) + 1;
   }
+  return storeCounts;
+}
 
-  const body = {
-    products: balanced,
-    total: balanced.length,
-    translated: wasTranslated ? searchQuery : null,
-    storeCounts,
-    storeCount: Object.keys(storeCounts).length,
-    source,
-    hasMore: false,
-    offset: 0,
-    limit,
-    latencyMs: Date.now() - started,
-    cache: "miss",
-  };
-  writeSearchApiCache(cacheKey, body);
-  return searchJson(body);
+export async function GET(req: NextRequest) {
+  const started = Date.now();
+  logMemoryUsage("api-search:start");
+  try {
+    const url = new URL(req.url);
+    const category = (url.searchParams.get("category") ?? "")
+      .trim()
+      .toLowerCase();
+    const categoryQuery = category ? getCategorySearchKeyword(category) : "";
+    const q = (url.searchParams.get("q") ?? categoryQuery).slice(
+      0,
+      MAX_QUERY_LENGTH,
+    );
+    const requestedLimit = Number(
+      url.searchParams.get("limit") ?? String(SEARCH_ENGINE_DEFAULTS.PAGE_SIZE),
+    );
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(
+          Math.max(1, Math.floor(requestedLimit)),
+          SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
+        )
+      : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE;
+
+    if (!q.trim()) {
+      return searchJson({
+        products: [],
+        total: 0,
+        storeCounts: {},
+        latencyMs: Date.now() - started,
+      });
+    }
+
+    const trimmed = q.trim();
+    const { translatedQuery, wasTranslated } =
+      await translateSearchQuery(trimmed);
+    const searchQuery = translatedQuery || trimmed;
+    const country = getCountry(req, url);
+    const currencyCode = resolveCurrencyForRequest(
+      req,
+      country,
+    ) as CurrencyCode;
+
+    const cacheKey = [
+      trimmed.toLowerCase(),
+      category,
+      limit,
+      country,
+      currencyCode,
+      "db-v5-fast",
+    ].join("|");
+    const cachedBody = readSearchApiCache(cacheKey);
+    if (cachedBody) {
+      return searchJson({
+        ...(cachedBody as object),
+        cache: "hit",
+        latencyMs: Date.now() - started,
+      });
+    }
+
+    const rows = await querySearchRowsFromDatabase(searchQuery, trimmed);
+    const { products, source } = await assembleSearchProducts({
+      rows,
+      trimmed,
+      searchQuery,
+      category,
+      limit,
+      country,
+      currencyCode,
+    });
+
+    const storeCounts = countProductsByStore(products);
+    const body = {
+      products,
+      total: products.length,
+      translated: wasTranslated ? searchQuery : null,
+      storeCounts,
+      storeCount: Object.keys(storeCounts).length,
+      source,
+      hasMore: false,
+      offset: 0,
+      limit,
+      latencyMs: Date.now() - started,
+      cache: "miss",
+    };
+    writeSearchApiCache(cacheKey, body);
+
+    // Stale-while-revalidate: once the response is sent, rebuild the same
+    // query with the live fallback and replace the cached body if it gained
+    // genuine offers. Bounded globally (max 2 concurrent, deduped per query)
+    // and never allowed to block or crash the request.
+    try {
+      if (!shouldSkipLiveFetch()) {
+        after(() => {
+          enqueueBackgroundTask(`search-warm:${cacheKey}`, async () => {
+          const warm = await assembleSearchProducts({
+            rows,
+            trimmed,
+            searchQuery,
+            category,
+            limit,
+            country,
+            currencyCode,
+          });
+          if (warm.products.length < body.products.length) return;
+          const warmCounts = countProductsByStore(warm.products);
+          writeSearchApiCache(cacheKey, {
+            products: warm.products,
+            total: warm.products.length,
+            translated: wasTranslated ? searchQuery : null,
+            storeCounts: warmCounts,
+            storeCount: Object.keys(warmCounts).length,
+            source: warm.source,
+            hasMore: false,
+            offset: 0,
+            limit,
+            latencyMs: Date.now() - started,
+            cache: "miss",
+          });
+          });
+        });
+      }
+    } catch {
+      // No request scope (e.g. unit invocation) — skip the warm-up.
+    }
+
+    return searchJson(body);
+  } catch (error) {
+    console.error("[api/search] Search failed:", error);
+    return searchJson({
+      products: [],
+      total: 0,
+      storeCounts: {},
+      latencyMs: Date.now() - started,
+    });
+  }
 }

@@ -18,6 +18,7 @@ import {
 } from "@/lib/cron/budget";
 import { finishCronRun, startCronRun } from "@/lib/cron/heartbeat";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import { withBackgroundSyncLease } from "@/lib/sync/background-sync-mutex";
 
 /**
  * Bundled maintenance cron — keeps Vercel Hobby plan within the 2-cron limit.
@@ -57,7 +58,7 @@ const ADMITAD_BACKFILL_STEP_BUDGET_MS = stepBudgetMs(
 // override with CRON_SYNC_STEP_BUDGET_MS on Render.
 const SYNC_STEP_BUDGET_MS = stepBudgetMs("CRON_SYNC_STEP_BUDGET_MS", 20_000);
 
-export async function GET(request: Request) {
+async function runRefreshCron(request: Request) {
   if (!authorizeCronRequest(request)) {
     return cronUnauthorizedResponse();
   }
@@ -347,6 +348,19 @@ export async function GET(request: Request) {
     budgetRemainingMs: budget.remainingMs(),
     results,
   });
+}
+
+export async function GET(request: Request) {
+  const lease = await withBackgroundSyncLease(() => runRefreshCron(request));
+  if (!lease.acquired) {
+    return NextResponse.json({
+      success: true,
+      skipped: true,
+      reason: lease.reason,
+      rssMb: lease.rssMb,
+    });
+  }
+  return lease.value;
 }
 
 export async function POST(request: Request) {

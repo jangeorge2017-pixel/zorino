@@ -9,6 +9,7 @@
  * with a sliding window and sleep when approaching the limit.
  */
 
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 import { getAccessToken, invalidateToken } from "./auth";
 
 const API_BASE = "https://api.admitad.com";
@@ -67,7 +68,7 @@ async function apiGet<T>(
       ? AbortSignal.any([AbortSignal.timeout(30_000), signal])
       : AbortSignal.timeout(30_000);
 
-    const resp = await fetch(url.toString(), {
+    const resp = await fetchBounded(url.toString(), {
       headers: { Authorization: `Bearer ${token}` },
       signal: requestSignal,
     });

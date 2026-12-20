@@ -1,4 +1,5 @@
 import { getOxylabsCredentials } from "@/lib/integrations/oxylabs/config";
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
 
 const OXYLABS_API_ENDPOINT = "https://realtime.oxylabs.io/v1/queries";
 
@@ -203,7 +204,7 @@ export async function fetchOxylabsAmazonProduct(
 
   const meta = OXYLABS_AMAZON_MARKETPLACES[marketplace];
 
-  const response = await fetch(OXYLABS_API_ENDPOINT, {
+  const response = await fetchBounded(OXYLABS_API_ENDPOINT, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -260,7 +261,7 @@ export async function fetchOxylabsAmazonSearch(
   const auth = Buffer.from(`${creds.username}:${creds.password}`).toString("base64");
   const meta = OXYLABS_AMAZON_MARKETPLACES[marketplace];
 
-  const response = await fetch(OXYLABS_API_ENDPOINT, {
+  const response = await fetchBounded(OXYLABS_API_ENDPOINT, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

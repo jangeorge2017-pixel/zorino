@@ -8,6 +8,8 @@
  * @see https://affiliate-program.amazon.com/creatorsapi/docs/en-us/get-started/using-curl
  */
 
+import { fetchBounded } from "@/lib/utils/bounded-fetch";
+
 const TOKEN_URL_NA = "https://api.amazon.com/auth/o2/token";
 const TOKEN_URL_EU = "https://api.amazon.co.uk/auth/o2/token";
 const TOKEN_URL_FE = "https://api.amazon.co.jp/auth/o2/token";
@@ -47,7 +49,7 @@ export async function getCreatorsAccessToken(input: {
     scope: "creatorsapi::default",
   });
 
-  const res = await fetch(url, {
+  const res = await fetchBounded(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
