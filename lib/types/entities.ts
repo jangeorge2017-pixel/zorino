@@ -246,6 +246,7 @@ export interface SyncRun {
 export interface TrendingDealCard {
   id: number | string;
   productId?: string;
+  modelKey?: string | null;
   name: string;
   imageSrc: string;
   emoji: string;

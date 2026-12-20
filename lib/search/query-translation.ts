@@ -136,6 +136,7 @@ export async function translateSearchQuery(query: string): Promise<{
   wasTranslated: boolean;
   isArabic: boolean;
   isFrancoArab: boolean;
+  unresolvedArabic: boolean;
 }> {
   if (!query || typeof query !== "string") {
     return {
@@ -145,6 +146,7 @@ export async function translateSearchQuery(query: string): Promise<{
       wasTranslated: false,
       isArabic: false,
       isFrancoArab: false,
+      unresolvedArabic: false,
     };
   }
 
@@ -157,6 +159,7 @@ export async function translateSearchQuery(query: string): Promise<{
       wasTranslated: false,
       isArabic: false,
       isFrancoArab: false,
+      unresolvedArabic: false,
     };
   }
 
@@ -189,6 +192,19 @@ export async function translateSearchQuery(query: string): Promise<{
       wasTranslated: true,
       isArabic: true,
       isFrancoArab: wasFrancoTranslated,
+      unresolvedArabic: Boolean((arabicResult as { unresolvedArabic?: boolean }).unresolvedArabic && expandedTerms.length === 0),
+    };
+  }
+
+  if (arabicResult.isArabic && (arabicResult as { unresolvedArabic?: boolean }).unresolvedArabic) {
+    return {
+      originalQuery: query,
+      translatedQuery: trimmed,
+      searchQuery: trimmed,
+      wasTranslated: false,
+      isArabic: true,
+      isFrancoArab: false,
+      unresolvedArabic: true,
     };
   }
 
@@ -204,6 +220,7 @@ export async function translateSearchQuery(query: string): Promise<{
       wasTranslated: true,
       isArabic: false,
       isFrancoArab: true,
+      unresolvedArabic: false,
     };
   }
 
@@ -215,5 +232,6 @@ export async function translateSearchQuery(query: string): Promise<{
     wasTranslated: false,
     isArabic: false,
     isFrancoArab: false,
+    unresolvedArabic: false,
   };
 }

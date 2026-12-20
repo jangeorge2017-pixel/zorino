@@ -255,8 +255,10 @@ export default function SearchPageClient({
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    lastAutoQueryRef.current = searchQuery.trim();
-    void runSearch(searchQuery);
+    const q = searchQuery.trim();
+    lastAutoQueryRef.current = q;
+    router.replace(q ? `/search?q=${encodeURIComponent(q)}` : "/search", { scroll: false });
+    if (q) void runSearch(q);
   };
 
   // Debounce typing by 250ms so results update almost instantly without firing
@@ -266,10 +268,11 @@ export default function SearchPageClient({
     if (!q || q === lastAutoQueryRef.current) return;
     const timer = window.setTimeout(() => {
       lastAutoQueryRef.current = q;
+      router.replace(`/search?q=${encodeURIComponent(q)}`, { scroll: false });
       void runSearch(q);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchQuery, runSearch]);
+  }, [searchQuery, runSearch, router]);
 
   return (
     <PageLayout>

@@ -1,4 +1,4 @@
-import { normalizeArabicText } from "@/lib/search/text-normalization";
+﻿import { normalizeArabicText } from "@/lib/search/text-normalization";
 import { translateWithCache } from "@/lib/search/translation";
 import { setBoundedCacheEntry } from "@/lib/utils/bounded-map-cache";
 import {
@@ -17,145 +17,132 @@ const DYNAMIC_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
 const DYNAMIC_TRANSLATION_TIMEOUT_MS = 120;
 
 const TRANSLITERATION: Readonly<Record<string, string>> = {
-  ا: "a",
-  أ: "a",
-  إ: "i",
-  آ: "a",
-  ب: "b",
-  ت: "t",
-  ث: "th",
-  ج: "g",
-  ح: "h",
-  خ: "kh",
-  د: "d",
-  ذ: "dh",
-  ر: "r",
-  ز: "z",
-  س: "s",
-  ش: "sh",
-  ص: "s",
-  ض: "d",
-  ط: "t",
-  ظ: "z",
-  ع: "a",
-  غ: "gh",
-  ف: "f",
-  ق: "q",
-  ك: "k",
-  ل: "l",
-  م: "m",
-  ن: "n",
-  ه: "h",
-  ة: "a",
-  و: "w",
-  ي: "y",
-  ى: "a",
+  "\u0627": "a",
+  "\u0623": "a",
+  "\u0625": "i",
+  "\u0622": "a",
+  "\u0628": "b",
+  "\u062A": "t",
+  "\u062B": "th",
+  "\u062C": "g",
+  "\u062D": "h",
+  "\u062E": "kh",
+  "\u062F": "d",
+  "\u0630": "dh",
+  "\u0631": "r",
+  "\u0632": "z",
+  "\u0633": "s",
+  "\u0634": "sh",
+  "\u0635": "s",
+  "\u0636": "d",
+  "\u0637": "t",
+  "\u0638": "z",
+  "\u0639": "a",
+  "\u063A": "gh",
+  "\u0641": "f",
+  "\u0642": "q",
+  "\u0643": "k",
+  "\u0644": "l",
+  "\u0645": "m",
+  "\u0646": "n",
+  "\u0647": "h",
+  "\u0629": "a",
+  "\u0648": "w",
+  "\u064A": "y",
+  "\u0649": "a",
 };
 
 const DICTIONARY_SOURCE: Readonly<Record<string, readonly string[]>> = {
-  ايفون: ["iphone"],
-  آيفون: ["iphone"],
-  جوال: ["phone", "mobile", "smartphone"],
-  موبايل: ["phone", "mobile", "smartphone"],
-  هاتف: ["phone", "mobile", "smartphone"],
-  تلفون: ["phone", "mobile", "smartphone"],
-  سامسونج: ["samsung"],
-  جالاكسي: ["galaxy"],
-  نوت: ["note"],
-  شاومي: ["xiaomi"],
-  ريدمي: ["redmi"],
-  هواوي: ["huawei"],
-  اوبو: ["oppo"],
-  فيفو: ["vivo"],
-  ريلمي: ["realme"],
-  بكسل: ["pixel"],
-  "ون بلس": ["oneplus"],
-  ايباد: ["ipad"],
-  "ماك بوك": ["macbook"],
-  لابتوب: ["laptop", "notebook"],
-  كمبيوتر: ["computer", "pc"],
-  طابعات: ["printer"],
-  طابعة: ["printer"],
-  شاشة: ["screen", "monitor", "display"],
-  شاشه: ["screen", "monitor", "display"],
-  تكييف: ["air conditioner", "ac"],
-  مكيف: ["air conditioner", "ac"],
-  ثلاجة: ["refrigerator", "fridge", "freezer"],
-  تلاجة: ["refrigerator", "fridge", "freezer"],
-  فريزر: ["freezer"],
-  غسالة: ["washing machine", "washer"],
-  غساله: ["washing machine", "washer"],
-  بوتاجاز: ["cooker", "gas cooker", "stove", "oven"],
-  بوتجاز: ["cooker", "gas cooker", "stove", "oven"],
-  بوتاغاز: ["cooker", "gas cooker", "stove", "oven"],
-  فرن: ["oven"],
-  ميكرويف: ["microwave"],
-  مايكرويف: ["microwave"],
-  مايكروويف: ["microwave"],
-  مكنسة: ["vacuum", "vacuum cleaner", "hoover"],
-  مكنسه: ["vacuum", "vacuum cleaner", "hoover"],
-  خلاط: ["blender", "mixer"],
-  مكواة: ["iron", "clothes iron"],
-  مكوه: ["iron", "clothes iron"],
-  سخان: ["water heater", "heater"],
-  مروحة: ["fan"],
-  لمبة: ["bulb", "light"],
-  جراب: ["case", "cover"],
-  كفر: ["case", "cover"],
-  حافظة: ["case", "cover"],
-  غلاف: ["case", "cover"],
-  اسكرينة: ["screen protector", "protector", "tempered glass"],
-  اسكرينه: ["screen protector", "protector", "tempered glass"],
-  اسكرين: ["screen protector", "protector", "tempered glass"],
-  ا스크رينة: ["screen protector", "protector", "tempered glass"],
-  شاحن: ["charger"],
-  كابل: ["cable"],
-  سماعة: ["headphone", "earbuds", "headset"],
-  سماعات: ["headphones", "earbuds", "headset"],
-  بطارية: ["battery"],
-  برفان: ["perfume", "fragrance"],
-  عطر: ["perfume", "fragrance"],
-  كريم: ["cream"],
-  شامبو: ["shampoo"],
-  مكياج: ["makeup"],
-  "مستحضرات تجميل": ["cosmetics", "makeup"],
-  حذاء: ["shoes"],
-  جزمة: ["boots"],
-  قميص: ["shirt"],
-  تيشيرت: ["t-shirt"],
-  جاكيت: ["jacket"],
-  بنطال: ["pants"],
-  فستان: ["dress"],
-  حقيبة: ["bag", "handbag"],
-  ساعة: ["watch"],
-  نظارة: ["glasses"],
-  كرة: ["ball"],
-  دراجة: ["bicycle", "bike"],
-  دمبل: ["dumbbell"],
-  سيارة: ["car"],
-  اطار: ["tire"],
-  زيت: ["oil"],
-  اطفال: ["baby", "kids"],
-  لعبة: ["toy"],
-  حليب: ["milk", "formula"],
-  عربة: ["stroller"],
-  مثقاب: ["drill"],
-  مفك: ["screwdriver"],
-  منشار: ["saw"],
-  ادوات: ["tools"],
-  سرير: ["bed"],
-  كرسي: ["chair"],
-  طاولة: ["table"],
-  دولاب: ["wardrobe"],
-  سجادة: ["carpet", "rug"],
-  وسادة: ["pillow"],
-  لحاف: ["blanket"],
+  // Phones / brands
+  "\u0627\u064A\u0641\u0648\u0646": ["iphone"],
+  "\u0627\u064A\u0628\u0627\u062F": ["ipad"],
+  "\u0627\u064A\u0631\u0628\u0648\u062F\u0632": ["airpods"],
+  "\u0627\u064A\u0631\u0628\u0648\u062F": ["airpods"],
+  "\u062C\u0648\u0627\u0644": ["phone", "mobile", "smartphone"],
+  "\u0645\u0648\u0628\u0627\u064A\u0644": ["phone", "mobile", "smartphone"],
+  "\u0647\u0627\u062A\u0641": ["phone", "mobile", "smartphone"],
+  "\u062A\u0644\u064A\u0641\u0648\u0646": ["phone", "mobile", "smartphone"],
+  "\u0633\u0627\u0645\u0633\u0648\u0646\u062C": ["samsung"],
+  "\u062C\u0627\u0644\u0627\u0643\u0633\u064A": ["galaxy"],
+  "\u062C\u0627\u0644\u0643\u0633\u064A": ["galaxy"],
+  "\u0646\u0648\u062A": ["note"],
+  "\u0634\u0627\u0648\u0645\u064A": ["xiaomi"],
+  "\u0631\u064A\u062F\u0645\u064A": ["redmi"],
+  "\u0647\u0648\u0627\u0648\u064A": ["huawei"],
+  "\u0627\u0648\u0628\u0648": ["oppo"],
+  "\u0641\u064A\u0641\u0648": ["vivo"],
+  "\u0631\u064A\u0644\u0645\u064A": ["realme"],
+  "\u0628\u064A\u0643\u0633\u0644": ["pixel"],
+  "\u0648\u0646 \u0628\u0644\u0633": ["oneplus"],
+  "\u0645\u0627\u0643 \u0628\u0648\u0643": ["macbook"],
+  "\u0645\u0627\u0643\u0628\u0648\u0643": ["macbook"],
+  "\u0644\u0627\u0628 \u062A\u0648\u0628": ["laptop"],
+  "\u0644\u0627\u0628\u062A\u0648\u0628": ["laptop"],
+  "\u0643\u0645\u0628\u064A\u0648\u062A\u0631": ["computer", "pc"],
+  "\u062A\u0627\u0628\u0644\u062A": ["tablet"],
+  "\u0633\u0627\u0639\u0629": ["watch"],
+  "\u0633\u0627\u0639\u0629 \u0630\u0643\u064A\u0629": ["smart watch"],
+
+  // Appliances (requested)
+  "\u0628\u0648\u062A\u062C\u0627\u0632": ["cooker", "gas stove", "oven"],
+  "\u0628\u0648\u062A\u0627\u062C\u0627\u0632": ["cooker", "gas stove", "oven"],
+  "\u0628\u0648\u062A\u062C\u0627\u0632\u0627\u062A": ["cooker", "gas stove", "oven"],
+  "\u0641\u0631\u0646": ["oven"],
+  "\u062B\u0644\u0627\u062C\u0629": ["refrigerator", "fridge"],
+  "\u062B\u0644\u0627\u062C\u0647": ["refrigerator", "fridge"],
+  "\u062A\u0644\u0627\u062C\u0629": ["refrigerator", "fridge"],
+  "\u062A\u0644\u0627\u062C\u0647": ["refrigerator", "fridge"],
+  "\u062B\u0644\u0627\u062C\u0627\u062A": ["refrigerator", "fridge"],
+  "\u0641\u0631\u064A\u0632\u0631": ["freezer"],
+  "\u062F\u064A\u0628 \u0641\u0631\u064A\u0632\u0631": ["deep freezer"],
+  "\u063A\u0633\u0627\u0644\u0629": ["washing machine", "washer"],
+  "\u063A\u0633\u0627\u0644\u0647": ["washing machine", "washer"],
+  "\u063A\u0633\u0627\u0644\u0627\u062A": ["washing machine", "washer"],
+  "\u063A\u0633\u0627\u0644\u0629 \u0645\u0644\u0627\u0628\u0633": ["washing machine", "washer"],
+  "\u063A\u0633\u0627\u0644\u0629 \u0627\u0637\u0628\u0627\u0642": ["dishwasher"],
+  "\u062A\u0643\u064A\u064A\u0641": ["air conditioner", "ac"],
+  "\u062A\u0643\u064A\u064A\u0641\u0627\u062A": ["air conditioner", "ac"],
+  "\u0645\u0643\u064A\u0641": ["air conditioner", "ac"],
+  "\u0645\u064A\u0643\u0631\u0648\u0648\u064A\u0641": ["microwave"],
+  "\u0645\u064A\u0643\u0631\u0648\u064A\u0641": ["microwave"],
+
+  // TV / audio
+  "\u0634\u0627\u0634\u0629": ["tv", "smart tv", "screen", "monitor"],
+  "\u0634\u0627\u0634\u0647": ["tv", "smart tv", "screen", "monitor"],
+  "\u062A\u0644\u0641\u0632\u064A\u0648\u0646": ["tv", "smart tv", "television"],
+  "\u062A\u0644\u064A\u0641\u0632\u064A\u0648\u0646": ["tv", "smart tv", "television"],
+  "\u0633\u0645\u0627\u0639\u0629": ["headphones", "earbuds", "headset"],
+  "\u0633\u0645\u0627\u0639\u0647": ["headphones", "earbuds", "headset"],
+  "\u0633\u0645\u0627\u0639\u0627\u062A": ["headphones", "earbuds", "headset"],
+  "\u0633\u0645\u0627\u0639\u0627\u062A \u0631\u0627\u0633": ["headphones", "headset"],
+  "\u0633\u0645\u0627\u0639\u0627\u062A \u0627\u0630\u0646": ["earbuds", "earphones"],
+
+  // Common accessories / other
+  "\u0634\u0627\u062D\u0646": ["charger"],
+  "\u0643\u0627\u0628\u0644": ["cable"],
+  "\u063A\u0637\u0627\u0621": ["case", "cover"],
+  "\u062C\u0631\u0627\u0628": ["case", "cover"],
+  "\u062D\u0627\u0641\u0638\u0629": ["case", "cover"],
+  "\u0628\u0637\u0627\u0631\u064A\u0629": ["battery"],
+  "\u0637\u0627\u0628\u0639\u0629": ["printer"],
+  "\u0637\u0627\u0628\u0639\u0647": ["printer"],
+  "\u0645\u0643\u0646\u0633\u0629": ["vacuum", "vacuum cleaner"],
+  "\u0645\u0643\u0646\u0633\u0647": ["vacuum", "vacuum cleaner"],
+  "\u062E\u0644\u0627\u0637": ["blender", "mixer"],
+  "\u0645\u0643\u0648\u0627\u0629": ["iron"],
+  "\u0645\u0643\u0648\u0627\u0647": ["iron"],
+  "\u0633\u062E\u0627\u0646": ["water heater", "heater"],
+  "\u0645\u0631\u0648\u062D\u0629": ["fan"],
+  "\u0645\u0631\u0648\u062D\u0647": ["fan"],
+  "\u0644\u0645\u0628\u0629": ["bulb", "light"],
+  "\u0643\u0627\u0645\u064A\u0631\u0627": ["camera"],
 };
 
 const DICTIONARY = new Map<string, string[]>();
 for (const [key, values] of Object.entries(DICTIONARY_SOURCE)) {
   const normalizedKey = normalizeArabicSearch(key);
-  const normalizedValues = values.map((value) => normalizeArabicSearch(value));
+  const normalizedValues = values.map((value) => normalizeArabicSearch(value)).filter(Boolean);
+  if (!normalizedKey) continue;
   DICTIONARY.set(normalizedKey, [
     ...new Set([...(DICTIONARY.get(normalizedKey) ?? []), ...normalizedValues]),
   ]);
@@ -202,7 +189,7 @@ export function normalizeArabicSearch(text: string): string {
     .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, "")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .split(/\s+/)
-    .map((token) => token.replace(/^ال(?=.{2,})/, ""))
+    .map((token) => token.replace(/^\u0627\u0644(?=.{2,})/, ""))
     .filter(Boolean)
     .join(" ")
     .trim();
@@ -221,7 +208,7 @@ export function getArabicSearchExpansionSync(query: string): ArabicSearchExpansi
 
   for (const [key, values] of DICTIONARY) {
     if (!key.includes(" ")) continue;
-    if (normalized !== key && !normalized.includes(` ${key} `)) continue;
+    if (normalized !== key && !normalized.includes(` ${key} `) && !normalized.startsWith(`${key} `) && !normalized.endsWith(` ${key}`)) continue;
     for (const token of key.split(/\s+/)) arabic.add(token);
     for (const value of values) english.add(value);
   }
@@ -245,13 +232,13 @@ async function translateArabicToken(token: string): Promise<string[]> {
 
   const values = new Set<string>();
   const normalizedTranslated = normalizeArabicSearch(translated);
-  if (normalizedTranslated !== token && !isArabicToken(normalizedTranslated)) {
+  if (normalizedTranslated && normalizedTranslated !== token && !ARABIC_RE.test(normalizedTranslated)) {
     for (const part of normalizedTranslated.split(/\s+/)) {
       if (part.length > 1) values.add(part);
     }
   }
   const fallback = transliterateToken(token);
-  if (fallback.length > 1) values.add(fallback);
+  if (fallback.length > 1 && !ARABIC_RE.test(fallback)) values.add(fallback);
 
   const result = [...values];
   writeDynamicCache(token, result);

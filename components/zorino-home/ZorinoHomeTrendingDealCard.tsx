@@ -9,6 +9,7 @@ import TrendingDealBadge from "@/components/zorino-home/TrendingDealBadge";
 import { useIntlPreferences } from "@/components/international/IntlPreferencesProvider";
 import type { TrendingDealCard } from "@/lib/types/entities";
 import type { TrendingDealDisplayBadge } from "@/lib/zorino-home/trending-deals-section";
+import { buildModelKey } from "@/lib/search/model-key";
 import { buildSmartModelQuery } from "@/lib/search/model-matcher";
 import "./ZorinoHomeTrendingDealCard.css";
 
@@ -24,10 +25,10 @@ export default function ZorinoHomeTrendingDealCard({
   const t = useTranslations("home");
   const tCommon = useTranslations("common");
   const { formatPrice } = useIntlPreferences();
-  const compareQuery = buildSmartModelQuery(deal.name) || deal.name;
+  const compareModel = deal.modelKey?.trim() || buildModelKey(deal.name) || buildSmartModelQuery(deal.name) || deal.name;
   const compareProductId = deal.productId ?? String(deal.id);
-  const compareHref = compareQuery
-    ? `/compare?q=${encodeURIComponent(compareQuery)}&productId=${encodeURIComponent(compareProductId)}`
+  const compareHref = compareModel
+    ? `/compare?q=${encodeURIComponent(compareModel)}&productId=${encodeURIComponent(compareProductId)}`
     : "/deals";
   const hasDiscount = deal.discount > 0 && deal.originalPrice > deal.price;
 

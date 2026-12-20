@@ -9,6 +9,7 @@ import ZorinoHomeSparkline from "@/components/zorino-home/ZorinoHomeSparkline";
 import { useIntlPreferences } from "@/components/international/IntlPreferencesProvider";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
 import type { TrendingDealCard } from "@/lib/types/entities";
+import { buildModelKey } from "@/lib/search/model-key";
 import { buildSmartModelQuery } from "@/lib/search/model-matcher";
 import "./ZorinoHomeDealCard.css";
 
@@ -20,10 +21,10 @@ export default function ZorinoHomeDealCard({ deal }: { deal: TrendingDealCard })
 
   const dropped = deal.originalPrice > deal.price;
   const increased = deal.originalPrice < deal.price;
-  const compareQuery = buildSmartModelQuery(deal.name) || deal.name;
+  const compareModel = deal.modelKey?.trim() || buildModelKey(deal.name) || buildSmartModelQuery(deal.name) || deal.name;
   const compareProductId = deal.productId ?? String(deal.id);
-  const compareHref = compareQuery
-    ? `/compare?q=${encodeURIComponent(compareQuery)}&productId=${encodeURIComponent(compareProductId)}`
+  const compareHref = compareModel
+    ? `/compare?q=${encodeURIComponent(compareModel)}&productId=${encodeURIComponent(compareProductId)}`
     : "/deals";
 
   return (

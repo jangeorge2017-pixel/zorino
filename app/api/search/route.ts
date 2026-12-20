@@ -181,6 +181,35 @@ function shouldExcludeAccessory(title: string, query: string): boolean {
   return intent.family === "phone" ? hasHandsetAccessoryTerm(title) : hasAccessoryTerm(title);
 }
 
+const MODIFIER_PENALTY_TERMS = [
+  "box","boxes","set","sets","cover","case","protector","sticker","stickers","decal","skin","holder","stand","mount","organizer","storage box","container","tray","mat","liner","replacement","spare","part","parts","accessory","accessories","cable","charger","remote","bag","toy",
+  "\u0639\u0644\u0628\u0629","\u0635\u0646\u062F\u0648\u0642","\u0637\u0642\u0645","\u063A\u0637\u0627\u0621","\u062C\u0631\u0627\u0628","\u062D\u0627\u0641\u0638\u0629","\u062D\u0627\u0645\u0644","\u0642\u0637\u0639\u0629 \u063A\u064A\u0627\u0631"
+];
+
+function relevanceScore(title: string, query: string): number {
+  const t = normalizeText(title);
+  const tokens = strictQueryTokens(query);
+  if (tokens.length === 0) return 0;
+  let score = 0;
+  for (const token of tokens) {
+    const re = new RegExp(`(^|[^\\p{L}\\p{N}])${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "iu");
+    if (re.test(t)) score += 10;
+    // main-noun boost: token appears early
+    const idx = t.indexOf(token);
+    if (idx >= 0) score += Math.max(0, 4 - Math.floor(idx / 12));
+  }
+  // penalize modifier/accessory-like titles when query is a core appliance/product
+  const intent = analyzeSearchQueryIntent(query);
+  if (!intent.wantsAccessory) {
+    for (const term of MODIFIER_PENALTY_TERMS) {
+      if (t.includes(normalizeText(term))) score -= 8;
+    }
+  }
+  // shorter, cleaner titles usually are the main product
+  score -= Math.min(6, Math.floor(t.length / 35));
+  return score;
+}
+
 function escapeIlike(value: string): string {
   return value.replace(/[%_(),]/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -290,6 +319,12 @@ async function assembleSearchProducts(
       if (!titleMatchesStrictTokens(title, strictTokens)) return false;
       if (shouldExcludeAccessory(title, searchQuery)) return false;
       return true;
+    })
+    .sort((a, b) => {
+      const ra = relevanceScore(String(a.title ?? a.name ?? ""), searchQuery || trimmed);
+      const rb = relevanceScore(String(b.title ?? b.name ?? ""), searchQuery || trimmed);
+      if (rb !== ra) return rb - ra;
+      return Number(a.price ?? 0) - Number(b.price ?? 0);
     });
 
   const categoryItems = category
@@ -346,6 +381,9 @@ async function assembleSearchProducts(
         for (const item of live.items) {
           const key = normalizeText(item.name);
           if (!key || seenNames.has(key)) continue;
+          const title = String(item.name ?? "");
+          if (!titleMatchesStrictTokens(title, strictTokens)) continue;
+          if (shouldExcludeAccessory(title, searchQuery)) continue;
           seenNames.add(key);
           merged.push({
             id: item.id,
@@ -445,9 +483,24 @@ export async function GET(req: NextRequest) {
     }
 
     const trimmed = q.trim();
-    const { translatedQuery, wasTranslated } =
-      await translateSearchQuery(trimmed);
-    const searchQuery = translatedQuery || trimmed;
+    const translation = await translateSearchQuery(trimmed);
+    const searchQuery = translation.searchQuery || translation.translatedQuery || trimmed;
+    const wasTranslated = translation.wasTranslated;
+    if (translation.isArabic && (translation as { unresolvedArabic?: boolean }).unresolvedArabic) {
+      return searchJson({
+        products: [],
+        total: 0,
+        translated: null,
+        storeCounts: {},
+        storeCount: 0,
+        source: "database",
+        hasMore: false,
+        offset: 0,
+        limit,
+        latencyMs: Date.now() - started,
+        cache: "miss",
+      });
+    }
     const country = getCountry(req, url);
     const currencyCode = resolveCurrencyForRequest(
       req,
