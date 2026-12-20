@@ -125,6 +125,7 @@ export default function AssetImage({
     unoptimized: !isLocal || isSvg,
     loading: priority ? ("eager" as const) : ("lazy" as const),
     decoding: "async" as const,
+    fetchPriority: priority ? ("high" as const) : undefined,
     referrerPolicy: referrerPolicy ?? "no-referrer",
     style: { objectFit: fit, objectPosition: "center" as const },
     onError: handleError,

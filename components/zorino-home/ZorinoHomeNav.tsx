@@ -47,7 +47,7 @@ export default function ZorinoHomeNav() {
   return (
     <header className="zh-nav" data-sticky-chrome="primary">
       <div className="zh-nav__inner">
-        <Link href="/" className="zh-nav__logo">
+        <Link href="/" prefetch className="zh-nav__logo">
           {/* Desktop ~60px (~13% under prior 69); CSS token keeps lockup in sync */}
           <ZorinoLogo className="zh-nav__logo-lockup" displayHeight={61.6} />
         </Link>
@@ -64,6 +64,7 @@ export default function ZorinoHomeNav() {
             <div className="zh-nav__search-slot">
               <Link
                 href="/search"
+                prefetch
                 className="zh-nav__icon-btn zh-nav__icon-btn--square zh-nav__icon-btn--search"
                 aria-label={t("search")}
               >
@@ -80,6 +81,7 @@ export default function ZorinoHomeNav() {
               </span>
               <Link
                 href="/wishlist"
+                prefetch
                 className="zh-nav__icon-btn zh-nav__wishlist zh-nav__icon-btn--wishlist"
               >
                 <Heart size={20} strokeWidth={2} aria-hidden />
@@ -87,6 +89,7 @@ export default function ZorinoHomeNav() {
               </Link>
               <Link
                 href="/notifications"
+                prefetch
                 className="zh-nav__icon-btn zh-nav__icon-btn--square zh-nav__icon-btn--notify"
                 aria-label={t("notifications")}
               >

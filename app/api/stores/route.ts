@@ -19,8 +19,10 @@ export async function GET() {
     isActive: store.isActive,
   }));
 
-  return NextResponse.json({
+  const response = NextResponse.json({
     stores: payload,
     total: payload.length,
   });
+  response.headers.set("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+  return response;
 }

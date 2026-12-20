@@ -32,6 +32,7 @@ export default function ZorinoHomeNavLinks() {
           <Link
             key={link.href}
             href={link.href}
+            prefetch
             className={`zh-nav__link${active ? " is-active" : ""}`}
             aria-current={active ? "page" : undefined}
           >

@@ -27,7 +27,7 @@ const MAX_QUERY_LENGTH = 120;
 const SEARCH_API_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
 const SEARCH_API_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 const SEARCH_DB_TIMEOUT_MS = 1_500;
-const LIVE_FALLBACK_TIMEOUT_MS = 2_000;
+const LIVE_FALLBACK_TIMEOUT_MS = 1_800;
 const SEARCH_DB_ROW_LIMIT = 160;
 const SEARCH_LIVE_FALLBACK_MIN_STORES = LIVE_MULTI_STORE_MIN_STORES;
 const SEARCH_ROW_SELECT =
@@ -310,7 +310,10 @@ async function assembleSearchProducts(
       ),
     ).size;
 
+  // DB-first: never block when DB already has results. Live fallback is only
+  // for cold queries (0 DB hits) with a strict timeout.
   if (
+    merged.length === 0 &&
     !shouldSkipLiveFetch() &&
     trimmed.length >= 2 &&
     distinctDbStores() < SEARCH_LIVE_FALLBACK_MIN_STORES
@@ -500,7 +503,7 @@ export async function GET(req: NextRequest) {
     // genuine offers. Bounded globally (max 2 concurrent, deduped per query)
     // and never allowed to block or crash the request.
     try {
-      if (!shouldSkipLiveFetch()) {
+      if (!shouldSkipLiveFetch() && trimmed.length >= 2) {
         after(() => {
           enqueueBackgroundTask(`search-warm:${cacheKey}`, async () => {
           const warm = await assembleSearchProducts({
