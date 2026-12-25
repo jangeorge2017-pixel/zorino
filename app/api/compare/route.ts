@@ -138,14 +138,15 @@ export async function GET(req: NextRequest) {
   logMemoryUsage("api-compare:start");
   const url = new URL(req.url);
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, MAX_QUERY_LENGTH);
-  if (!query) return compareJson({ query: "", total: 0, products: [] });
+  const productId = (url.searchParams.get("productId") ?? "").trim();
+  if (!query && !productId) return compareJson({ query: "", total: 0, products: [] });
 
   const requestedLimit = Number(url.searchParams.get("limit") ?? DEFAULT_COMPARE_GROUPS);
   const limit = Number.isFinite(requestedLimit)
     ? Math.min(Math.max(1, Math.floor(requestedLimit)), MAX_COMPARE_GROUPS)
     : DEFAULT_COMPARE_GROUPS;
 
-  const cacheKey = `${query.toLowerCase()}|${limit}`;
+  const cacheKey = `${query.toLowerCase()}|${productId.toLowerCase()}|${limit}`;
   const cached = readCompareApiCache(cacheKey);
   if (cached) return compareJson(cached);
 
@@ -153,7 +154,7 @@ export async function GET(req: NextRequest) {
     // Fast first paint: strict-timeout DB-only comparison. The full store
     // fan-out (per-store slices + live top-up) runs after the response and
     // replaces the cached body once it has more genuine offers.
-    const results = await compareProductsForQuery(query, limit, { fast: true });
+    const results = await compareProductsForQuery(query || productId, limit, { fast: true, productId: productId || undefined });
     const body: CompareResponse = {
       query,
       total: results.length,
@@ -165,7 +166,7 @@ export async function GET(req: NextRequest) {
       if (!shouldSkipLiveFetch()) {
         after(() => {
           enqueueBackgroundTask(`compare-warm:${cacheKey}`, async () => {
-          const full = await compareProductsForQuery(query, limit);
+          const full = await compareProductsForQuery(query || productId, limit, { productId: productId || undefined });
           if (full.length < body.total) return;
           writeCompareApiCache(cacheKey, {
             query,

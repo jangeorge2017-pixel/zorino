@@ -412,8 +412,10 @@ export function cleanCompareQuery(name: string): string {
     .replace(/\b[\p{L}\p{N}]{3,}\/[\p{L}\p{N}]{2,}\b/giu, " ");
 
   const core = buildCoreQuery(cleaned);
+  const modelKey = buildModelFamilyKey(cleaned) || buildModelKey(cleaned, { includeCapacity: false });
+  const modelQuery = modelKey ? modelKey.replace(/-/g, " ") : "";
   const fingerprint = buildFingerprintQuery(cleaned);
-  return core || fingerprint || name.trim();
+  return modelQuery || core || fingerprint || name.trim();
 }
 
 const COMPARE_CORE_TYPE_QUERY: Readonly<Record<string, string>> = {
@@ -1170,26 +1172,51 @@ function selectRepresentative(
  *     fall back to the family so one store never hides the comparison.
  *  5. Rank all non-empty clusters by store count desc, then lowest price asc.
  */
+async function fetchSeedCompareItem(productId: string): Promise<SearchResultItem | null> {
+  const supabase = createSupabaseAnonClient();
+  if (!supabase || !productId) return null;
+  const id = productId.trim();
+  if (!id) return null;
+  const select = "id, product_id, product_name, product_slug, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency, model_key";
+  const run = async (column: "product_id" | "id") => {
+    const { data } = await (supabase as any)
+      .from("lowest_prices_today")
+      .select(select)
+      .eq(column, id)
+      .gt("lowest_price", 0)
+      .limit(1)
+      .maybeSingle();
+    return (data as CompareDbRow | null) ?? null;
+  };
+  const row = (await run("product_id")) ?? (await run("id"));
+  return row ? compareRowToItem(row) : null;
+}
+
 export async function compareProductsForQuery(
   query: string,
   maxGroups = 6,
-  options: { fast?: boolean } = {},
+  options: { fast?: boolean; productId?: string } = {},
 ): Promise<CompareProductResult[]> {
   const target = query.trim();
-  if (!target) return [];
+  const productId = (options.productId ?? "").trim();
+  if (!target && !productId) return [];
   const fast = options.fast === true;
 
-  const cacheKey = `${target.toLowerCase()}|${maxGroups}`;
+  const cacheKey = `${target.toLowerCase()}|${productId.toLowerCase()}|${maxGroups}|${fast ? "fast" : "full"}`;
   const cached = readCompareQueryCache(cacheKey);
   if (cached) return cached;
+
+  const seed = productId ? await fetchSeedCompareItem(productId).catch(() => null) : null;
+  const effectiveTarget = target || seed?.name || "";
+  if (!effectiveTarget) return [];
 
   // Arabic/Franco-Arab queries must reach the store catalogs in the language
   // those catalogs actually use. `searchQuery` is the clean English phrase;
   // `target` (the shopper's original wording) still drives ranking/fallback.
-  const translated = await translateSearchQuery(target).catch(() => null);
+  const translated = await translateSearchQuery(effectiveTarget).catch(() => null);
   const translatedQuery =
-    translated?.searchQuery || translated?.translatedQuery || target;
-  const searchQuery = cleanCompareQuery(translatedQuery) || translatedQuery;
+    translated?.searchQuery || translated?.translatedQuery || effectiveTarget;
+  const searchQuery = cleanCompareQuery(seed?.name || translatedQuery) || cleanCompareQuery(translatedQuery) || translatedQuery;
   const primaryCandidates = await collectMatchingListingsAcrossStores(
     searchQuery,
     fast ? 30 : 60,
@@ -1201,46 +1228,60 @@ export async function compareProductsForQuery(
   const fallbackQuery = buildTierTwoCompareQuery(targetFingerprint);
 
   const tokens = compareTokens(searchQuery);
-  const targetFamilyKey = buildModelFamilyKey(searchQuery);
-  const targetExactKey = buildModelKey(searchQuery);
+  const targetFamilyKey = buildModelFamilyKey(searchQuery) || (seed ? buildModelFamilyKey(seed.name) : null);
+  const targetExactKey = buildModelKey(searchQuery) || (seed ? buildModelKey(seed.name) : null);
   const targetHasStorage = Boolean(
     targetFamilyKey && targetExactKey && targetExactKey !== targetFamilyKey,
   );
   const useFingerprintGroups = Boolean(
     targetFingerprint.brand || targetFingerprint.model || targetFingerprint.coreType,
   );
-  // Only pin the exact model family when the shopper named a concrete model.
-  // A brand-only query ("huawei freebuds") must fall through to fingerprint
-  // matching so a brand sibling (tablet, phone) is not compared as the product,
-  // and a generic category query ("wireless earbuds") must not reject a store's
-  // own model family (HTC NE92, Monoise P-G1, ...) before it can be shown.
   const targetPinsModelKey = Boolean(targetFingerprint.model);
+  const seedFamilyKey = seed ? buildModelFamilyKey(seed.name) : null;
+  const flexibleTokens = tokens.filter((t) => t.length >= 3).slice(0, 6);
+  const minTokenHits = flexibleTokens.length <= 2 ? flexibleTokens.length : Math.max(2, Math.ceil(flexibleTokens.length * 0.6));
 
   let candidates = primaryCandidates;
   let fallbackTokens: string[] = [];
+  if (seed) {
+    const exists = candidates.some((c) => c.id === seed.id || (normalizeText(c.name) === normalizeText(seed.name) && storeKeyOf(c) === storeKeyOf(seed)));
+    if (!exists) candidates = [seed, ...candidates];
+  }
 
-  const acceptsTokens = (item: SearchResultItem): boolean =>
-    titleHasAllCompareTokens(item.name, tokens) ||
-    (fallbackTokens.length > 0 && titleHasAllCompareTokens(item.name, fallbackTokens));
+  const isSeedItem = (item: SearchResultItem): boolean =>
+    Boolean(seed && (item.id === seed.id || (normalizeText(item.name) === normalizeText(seed.name) && storeKeyOf(item) === storeKeyOf(seed))));
+
+  const acceptsTokens = (item: SearchResultItem): boolean => {
+    if (isSeedItem(item)) return true;
+    if (titleHasAllCompareTokens(item.name, tokens)) return true;
+    if (fallbackTokens.length > 0 && titleHasAllCompareTokens(item.name, fallbackTokens)) return true;
+    if (seed) {
+      const title = normalizeText(item.name);
+      const hits = flexibleTokens.filter((t) => title.includes(t)).length;
+      if (hits >= minTokenHits) return true;
+    }
+    return false;
+  };
 
   const qualifyItem = (item: SearchResultItem): boolean => {
     if (!item.name || item.price <= 0) return false;
-    if (!acceptsTokens(item)) return false;
     if (!isValidProductDestinationUrl(item.affiliateUrl)) return false;
+    const itemFamily = buildModelFamilyKey(item.name);
+    const sameSeedFamily = Boolean(seedFamilyKey && itemFamily && itemFamily === seedFamilyKey);
+    const seedMatch = isSeedItem(item);
+    if (!seedMatch && !sameSeedFamily && !acceptsTokens(item)) return false;
     if (isCoreDeviceIntent(searchQuery)) {
-      if (!passesStrictDeviceGuard(item.name, item.price, searchQuery, item.currency, "USD")) {
+      if (!seedMatch && !sameSeedFamily && !passesStrictDeviceGuard(item.name, item.price, searchQuery, item.currency, "USD")) {
         return false;
       }
       if (isCompareAccessoryTitle(item.name)) return false;
       if (isAccessoryOrPartTitle(item.name, searchQuery)) return false;
     }
-    const family = buildModelFamilyKey(item.name);
-    if (targetFamilyKey && targetPinsModelKey) {
-      if (family !== targetFamilyKey) return false;
+    const family = itemFamily;
+    if (targetFamilyKey && (targetPinsModelKey || Boolean(seedFamilyKey))) {
+      if (!seedMatch && family !== targetFamilyKey && !sameSeedFamily) return false;
     } else if (useFingerprintGroups) {
-      if (
-        matchProductFingerprint(targetFingerprint, extractProductFingerprint(item.name)).tier === 0
-      ) {
+      if (!seedMatch && matchProductFingerprint(targetFingerprint, extractProductFingerprint(item.name)).tier === 0 && !sameSeedFamily) {
         return false;
       }
     }

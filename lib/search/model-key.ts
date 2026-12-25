@@ -106,13 +106,29 @@ export function extractCapacityKey(title: string, storageOnly = false): string {
   // families (vacuum litres, TV inches, charger wattage) keep the wider unit
   // set so their genuine capacity is not lost.
   const re = storageOnly
-    ? /\b(\d{1,4})\s*(tb|gb)\b/iu
-    : /\b(\d{1,4})\s*(tb|gb|mah|l|liter|litre|ltr|kg|inch|in|"|cm|w|watt)\b/iu;
-  const m = t.match(re);
-  if (!m) return "";
+    ? /\b(\d{1,4})\s*(tb|gb)\b/giu
+    : /\b(\d{1,4})\s*(tb|gb|mah|l|liter|litre|ltr|kg|inch|in|"|cm|w|watt)\b/giu;
+  const matches = Array.from(t.matchAll(re));
+  if (matches.length === 0) return "";
+  const m = matches[0];
   const unitMap: Record<string, string> = { liter:"l", litre:"l", ltr:"l", inch:"in", '"':"in", watt:"w" };
   const unit = unitMap[m[2].toLowerCase()] || m[2].toLowerCase();
   return `${m[1]}${unit}`;
+}
+
+export function hasConflictingCapacityTokens(title: string, storageOnly = false): boolean {
+  const t = clean(title);
+  const re = storageOnly
+    ? /\b(\d{1,4})\s*(tb|gb)\b/giu
+    : /\b(\d{1,4})\s*(tb|gb|mah|l|liter|litre|ltr|kg|inch|in|"|cm|w|watt)\b/giu;
+  const unitMap: Record<string, string> = { liter:"l", litre:"l", ltr:"l", inch:"in", '"':"in", watt:"w" };
+  const values = new Set<string>();
+  for (const m of t.matchAll(re)) {
+    const unit = unitMap[m[2].toLowerCase()] || m[2].toLowerCase();
+    values.add(`${m[1]}${unit}`);
+    if (values.size > 1) return true;
+  }
+  return false;
 }
 
 export function extractTypeKey(title: string): string {
@@ -121,7 +137,7 @@ export function extractTypeKey(title: string): string {
   return "";
 }
 
-export function buildModelKey(title: string): string | null {
+export function buildModelKey(title: string, options?: { includeCapacity?: boolean }): string | null {
   const brand = extractBrandKey(title);
   const model = extractModelKey(title);
   // A model key must name a concrete model. A bare brand ("apple") or a bare
@@ -133,7 +149,9 @@ export function buildModelKey(title: string): string | null {
     /^(iphone|ipad|galaxy|macbook|airpods)/.test(model) ||
     type === "tablet" ||
     type === "laptop";
-  const capacity = extractCapacityKey(title, storageDevice);
+  const multiCapacity = hasConflictingCapacityTokens(title, storageDevice);
+  const includeCapacity = options?.includeCapacity ?? !multiCapacity;
+  const capacity = includeCapacity ? extractCapacityKey(title, storageDevice) : "";
   const parts = [brand, model, capacity].filter(Boolean);
   return parts.join("-").replace(/-+/g, "-");
 }

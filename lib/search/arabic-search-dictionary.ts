@@ -105,6 +105,8 @@ const DICTIONARY_SOURCE: Readonly<Record<string, readonly string[]>> = {
   "\u0645\u0643\u064A\u0641": ["air conditioner", "ac"],
   "\u0645\u064A\u0643\u0631\u0648\u0648\u064A\u0641": ["microwave"],
   "\u0645\u064A\u0643\u0631\u0648\u064A\u0641": ["microwave"],
+  "\u0645\u0627\u064A\u0643\u0631\u0648\u0648\u064A\u0641": ["microwave"],
+  "\u0645\u0627\u064A\u0643\u0631\u0648\u064A\u0641": ["microwave"],
 
   // TV / audio
   "\u0634\u0627\u0634\u0629": ["tv", "smart tv", "screen", "monitor"],
@@ -118,6 +120,9 @@ const DICTIONARY_SOURCE: Readonly<Record<string, readonly string[]>> = {
   "\u0633\u0645\u0627\u0639\u0627\u062A \u0627\u0630\u0646": ["earbuds", "earphones"],
 
   // Common accessories / other
+  "\u0627\u0633\u0643\u0631\u064A\u0646\u0647": ["screen protector"],
+  "\u0627\u0633\u0643\u0631\u064A\u0646\u0629": ["screen protector"],
+  "\u0627\u0633\u0643\u0631\u064A\u0646": ["screen protector"],
   "\u0634\u0627\u062D\u0646": ["charger"],
   "\u0643\u0627\u0628\u0644": ["cable"],
   "\u063A\u0637\u0627\u0621": ["case", "cover"],

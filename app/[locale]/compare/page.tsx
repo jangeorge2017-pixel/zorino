@@ -28,19 +28,24 @@ export default async function ComparePage({
   const params = await searchParams;
   const rawQuery = params.q;
   const query = (Array.isArray(rawQuery) ? rawQuery[0] : rawQuery)?.trim();
-  // When a target product query is present, compare THAT exact product across
-  // stores. Never fall back to the generic "Best Savings" catalogue — an empty
-  // target result is shown as an empty comparison state instead.
+  const rawProductId = params.productId;
+  const productId = (Array.isArray(rawProductId) ? rawProductId[0] : rawProductId)?.trim();
+  // When a target product query or product id is present, compare THAT exact
+  // product across stores. Never fall back to the generic "Best Savings"
+  // catalogue — an empty target result is shown as an empty comparison state.
   let products: CompareProductResult[] = [];
-  if (query) {
+  if (query || productId) {
+    const seedId = productId || undefined;
+    const compareTarget = query || productId || "";
     try {
       // First paint from the strict-timeout DB-only comparison; the full
       // cross-store comparison refreshes after the response.
-      products = await compareProductsForQuery(query, 6, { fast: true });
+      products = await compareProductsForQuery(compareTarget, 6, { fast: true, productId: seedId });
       try {
+        const warmKey = `${compareTarget.toLowerCase()}|${(seedId ?? "").toLowerCase()}`;
         after(() => {
-          enqueueBackgroundTask(`compare-page-warm:${query.toLowerCase()}`, () =>
-            compareProductsForQuery(query, 6),
+          enqueueBackgroundTask(`compare-page-warm:${warmKey}`, () =>
+            compareProductsForQuery(compareTarget, 6, { productId: seedId }),
           );
         });
       } catch {

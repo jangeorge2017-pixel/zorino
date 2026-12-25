@@ -182,9 +182,47 @@ function shouldExcludeAccessory(title: string, query: string): boolean {
 }
 
 const MODIFIER_PENALTY_TERMS = [
-  "box","boxes","set","sets","cover","case","protector","sticker","stickers","decal","skin","holder","stand","mount","organizer","storage box","container","tray","mat","liner","replacement","spare","part","parts","accessory","accessories","cable","charger","remote","bag","toy",
+  "case","cover","charger","cable","protector","screen protector","holder","stand",
+  "mount","adapter","earbuds case","strap","band","skin","shell","wallet","pouch",
+  "box","boxes","set","sets","sticker","stickers","decal","organizer","container","tray","mat","liner","replacement","spare","part","parts","accessory","accessories","remote","bag","toy",
   "\u0639\u0644\u0628\u0629","\u0635\u0646\u062F\u0648\u0642","\u0637\u0642\u0645","\u063A\u0637\u0627\u0621","\u062C\u0631\u0627\u0628","\u062D\u0627\u0641\u0638\u0629","\u062D\u0627\u0645\u0644","\u0642\u0637\u0639\u0629 \u063A\u064A\u0627\u0631"
 ];
+const SMALL_APPLIANCE_CONFLICT_TERMS = [
+  "blender","mixer","juicer","kettle","iron","microwave","toaster","grinder",
+  "food processor","vacuum","fan","heater",
+  "\u062e\u0644\u0627\u0637","\u0628\u0644\u0646\u062f\u0631","\u0639\u0635\u0627\u0631\u0629","\u0645\u064a\u0643\u0633\u0631",
+  "\u0645\u0643\u0648\u0627\u0629","\u0645\u0643\u0646\u0633\u0629","\u0645\u0643\u0646\u0633\u0647","\u0645\u064a\u0643\u0631\u0648\u0648\u064a\u0641",
+  "\u0645\u062d\u0645\u0635\u0629","\u063a\u0644\u0627\u064a\u0629",
+];
+const CROSS_APPLIANCE_CONFLICTS: Array<{ q: string[]; bad: string[] }> = [
+  {
+    q: ["refrigerator", "fridge", "\u062b\u0644\u0627\u062c\u0629", "\u062b\u0644\u0627\u062c\u0647", "\u0628\u0631\u0627\u062f\u0629"],
+    bad: [...SMALL_APPLIANCE_CONFLICT_TERMS, "washing machine", "washer", "\u063a\u0633\u0627\u0644\u0629", "\u063a\u0633\u0627\u0644\u0647", "gas stove", "cooker", "\u0628\u0648\u062a\u0627\u062c\u0627\u0632"],
+  },
+  {
+    q: ["washing machine", "washer", "laundry", "\u063a\u0633\u0627\u0644\u0629", "\u063a\u0633\u0627\u0644\u0647", "\u063a\u0633\u064a\u0644"],
+    bad: [...SMALL_APPLIANCE_CONFLICT_TERMS, "refrigerator", "fridge", "\u062b\u0644\u0627\u062c\u0629", "\u062b\u0644\u0627\u062c\u0647", "gas stove", "cooker", "\u0628\u0648\u062a\u0627\u062c\u0627\u0632"],
+  },
+  {
+    q: ["gas stove", "stove", "cooker", "oven", "range", "\u0628\u0648\u062a\u0627\u062c\u0627\u0632", "\u0628\u0648\u062a\u062c\u0627\u0632", "\u0641\u0631\u0646"],
+    bad: [...SMALL_APPLIANCE_CONFLICT_TERMS, "refrigerator", "fridge", "\u062b\u0644\u0627\u062c\u0629", "\u062b\u0644\u0627\u062c\u0647", "washing machine", "washer", "\u063a\u0633\u0627\u0644\u0629", "\u063a\u0633\u0627\u0644\u0647"],
+  },
+];
+function hasCrossApplianceConflict(query: string, title: string): boolean {
+  const q = ` ${normalizeText(query)} `;
+  const t = ` ${normalizeText(title)} `;
+  const matchesTerm = (hay: string, keyword: string): boolean => {
+    const term = normalizeText(keyword);
+    if (term.length < 2) return false;
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, "iu").test(hay);
+  };
+  return CROSS_APPLIANCE_CONFLICTS.some(
+    (rule) =>
+      rule.q.some((k) => matchesTerm(q, k)) &&
+      rule.bad.some((k) => matchesTerm(t, k)),
+  );
+}
 
 function relevanceScore(title: string, query: string): number {
   const t = normalizeText(title);
@@ -318,6 +356,7 @@ async function assembleSearchProducts(
       const title = String(row.title ?? row.name ?? "");
       if (!titleMatchesStrictTokens(title, strictTokens)) return false;
       if (shouldExcludeAccessory(title, searchQuery)) return false;
+      if (hasCrossApplianceConflict(searchQuery || trimmed, title)) return false;
       return true;
     })
     .sort((a, b) => {
@@ -384,6 +423,7 @@ async function assembleSearchProducts(
           const title = String(item.name ?? "");
           if (!titleMatchesStrictTokens(title, strictTokens)) continue;
           if (shouldExcludeAccessory(title, searchQuery)) continue;
+          if (hasCrossApplianceConflict(searchQuery || trimmed, title)) continue;
           seenNames.add(key);
           merged.push({
             id: item.id,
