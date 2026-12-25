@@ -223,6 +223,7 @@ export function ComparePricesButton({
   return (
     <Link
       href={href}
+      prefetch={false}
       className={className}
       onClick={onClick}
     >

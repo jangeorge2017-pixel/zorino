@@ -14,7 +14,6 @@ import "@/components/zorino-home/homepage-hero-rtl-ar.css";
 import "@/components/zorino-home/homepage-mobile-rtl-ar.css";
 import "@/components/zorino-home/zorino-home-section-header.css";
 import "@/app/badge-amber.css";
-import { Suspense } from "react";
 import HomeHeroBackground from "@/components/zorino-home/HomeHeroBackground";
 import HeroArtwork from "@/components/zorino-home/HeroArtwork";
 import ZorinoHomeNav from "@/components/zorino-home/ZorinoHomeNav";
@@ -48,105 +47,44 @@ import type { Store } from "@/lib/types/entities";
 export const revalidate = 300;
 
 const STATIC_POPULAR_SEARCHES = getPopularSearchesStatic();
+const EMPTY_SECTIONS = { flash: [], priceDrops: [], newArrivals: [], topRated: [], editorsPicks: [] } as Awaited<ReturnType<typeof getHomepageSectionProducts>>;
+const FALLBACK_STATS = {
+  hero: [
+    { key: "stores" as const, value: "0", label: "Stores", tone: "purple" as const },
+    { key: "products" as const, value: "0", label: "Products", tone: "blue" as const },
+    { key: "coupons" as const, value: "0", label: "Coupons", tone: "green" as const },
+    { key: "tracking" as const, value: "Real-time", label: "Price Tracking", tone: "violet" as const },
+  ],
+  footer: [
+    { key: "stores" as const, value: "0", label: "Stores" },
+    { key: "products" as const, value: "0", label: "Products" },
+    { key: "coupons" as const, value: "0", label: "Coupons" },
+    { key: "users" as const, value: "0", label: "Happy Users" },
+  ],
+};
 
-/**
- * Hero orbit artwork depends on the live merged catalog (the slowest data
- * source). Streaming it keeps that fetch off the above-the-fold critical path;
- * the fallback is the artwork's own empty state, so nothing shifts (orbit cards
- * are absolutely positioned).
- *
- * The second instance (in the tools area) rotates its product pool so its
- * parked card shows a different product image than the hero artwork's card.
- */
-async function HeroArtworkSection({
-  rotateOrbitProducts = false,
-}: {
-  rotateOrbitProducts?: boolean;
-}) {
-  let floatingProducts: Awaited<ReturnType<typeof getHeroFloatingProducts>> = [];
-  try {
-    floatingProducts = await getHeroFloatingProducts();
-  } catch (error) {
-    console.error("[home] hero artwork failed:", error);
-  }
-  return (
-    <HeroArtwork
-      floatingProducts={floatingProducts}
-      rotateOrbitProducts={rotateOrbitProducts}
-    />
-  );
-}
-
-/** Trending deals + top coupons — streamed so they never block first paint. */
-async function CommerceSection() {
-  const [dealsResult, couponsResult] = await Promise.allSettled([
-    getTrendingDeals(8),
-    getTopCouponsForHomepage(4),
-  ]);
-  const deals = dealsResult.status === "fulfilled" ? dealsResult.value : [];
-  const coupons = couponsResult.status === "fulfilled" ? couponsResult.value : [];
-  if (dealsResult.status === "rejected") console.error("[home] deals failed:", dealsResult.reason);
-  if (couponsResult.status === "rejected") console.error("[home] coupons failed:", couponsResult.reason);
-
-  return (
-    <>
-      <ZorinoHomeDealsPanel deals={deals} />
-      <ZorinoHomeCouponsPanel coupons={coupons} />
-    </>
-  );
-}
-
-/** Below-the-fold product grids — streamed independently of the shell. */
-async function ProductSectionsContent() {
-  let sectionProducts = { flash: [], priceDrops: [], newArrivals: [], topRated: [], editorsPicks: [] } as Awaited<ReturnType<typeof getHomepageSectionProducts>>;
-  try {
-    sectionProducts = await getHomepageSectionProducts();
-  } catch (error) {
-    console.error("[home] product sections failed:", error);
-  }
-  return <ZorinoHomeProductSections sections={sectionProducts} />;
-}
-
-/** Search bar — live popular terms stream in without blocking the shell. */
-async function SearchSection() {
-  let popularSearches = STATIC_POPULAR_SEARCHES;
-  try {
-    popularSearches = await getPopularSearchesLive();
-  } catch (error) {
-    console.error("[home] popular searches failed:", error);
-  }
-  return <ZorinoHomeSearch popularSearches={popularSearches} />;
-}
-
-/**
- * Featured coupon brands — real coupons from the database only. The section is
- * omitted entirely when no live coupons exist (no fabricated fallback offers).
- */
-async function FeaturedCouponBrandsSection() {
-  let brands: Awaited<ReturnType<typeof getFeaturedCouponBrandsForHomepage>> = [];
-  try {
-    brands = await getFeaturedCouponBrandsForHomepage(8);
-  } catch (error) {
-    console.error("[home] featured brands failed:", error);
-    return null;
-  }
-  if (brands.length === 0) return null;
-
-  return (
-    <section
-      className="zh-featured-brands-wrap"
-      aria-label="Featured coupon brands"
-    >
-      <ZorinoHomeFeaturedCouponBrands brands={brands} />
-    </section>
-  );
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      console.error(`[home] timeout after ${ms}ms: ${label}`);
+      resolve(fallback);
+    }, ms);
+  });
+  return Promise.race([
+    promise.catch((error) => {
+      console.error(`[home] ${label} failed:`, error);
+      return fallback;
+    }),
+    timeout,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 function buildFeaturedStores(allStores: Store[]) {
   const bySlug = new Map(allStores.map((store) => [store.slug, store] as const));
-
   const seededStores = BLENDED_STORE_SLUGS.map((slug) => bySlug.get(slug));
-
   return [...seededStores, ...allStores]
     .filter((store): store is Store => Boolean(store))
     .filter(
@@ -156,40 +94,40 @@ function buildFeaturedStores(allStores: Store[]) {
 }
 
 export default async function ZorinoHomePage() {
-  // Keep the above-the-fold shell server-driven and cacheable.
-  const [statsResult, categoriesResult, storesResult] = await Promise.allSettled([
-    getHomepageStats(),
-    getHomepageCategories(),
-    getStores({ includeAllActive: true }),
+  // One bounded batch: strict per-query timeout + clean fallback (no hanging RSC streams).
+  const [
+    statsResult,
+    categoriesResult,
+    storesResult,
+    floatingProductsResult,
+    popularSearchesResult,
+    dealsResult,
+    couponsResult,
+    featuredBrandsResult,
+    sectionProductsResult,
+  ] = await Promise.allSettled([
+    withTimeout(getHomepageStats(), 3000, FALLBACK_STATS, "stats"),
+    withTimeout(getHomepageCategories(), 3000, [] as Awaited<ReturnType<typeof getHomepageCategories>>, "categories"),
+    withTimeout(getStores({ includeAllActive: true }), 3000, { data: [] as Store[], error: null as unknown }, "stores"),
+    withTimeout(getHeroFloatingProducts(), 3000, [] as Awaited<ReturnType<typeof getHeroFloatingProducts>>, "hero-products"),
+    withTimeout(getPopularSearchesLive(), 3000, STATIC_POPULAR_SEARCHES, "popular-searches"),
+    withTimeout(getTrendingDeals(8), 3000, [] as Awaited<ReturnType<typeof getTrendingDeals>>, "deals"),
+    withTimeout(getTopCouponsForHomepage(4), 3000, [] as Awaited<ReturnType<typeof getTopCouponsForHomepage>>, "coupons"),
+    withTimeout(getFeaturedCouponBrandsForHomepage(8), 3000, [] as Awaited<ReturnType<typeof getFeaturedCouponBrandsForHomepage>>, "featured-brands"),
+    withTimeout(getHomepageSectionProducts(), 3000, EMPTY_SECTIONS, "section-products"),
   ]);
 
-  const stats =
-    statsResult.status === "fulfilled"
-      ? statsResult.value
-      : {
-          hero: [
-            { key: "stores" as const, value: "0", label: "Stores", tone: "purple" as const },
-            { key: "products" as const, value: "0", label: "Products", tone: "blue" as const },
-            { key: "coupons" as const, value: "0", label: "Coupons", tone: "green" as const },
-            { key: "tracking" as const, value: "Real-time", label: "Price Tracking", tone: "violet" as const },
-          ],
-          footer: [
-            { key: "stores" as const, value: "0", label: "Stores" },
-            { key: "products" as const, value: "0", label: "Products" },
-            { key: "coupons" as const, value: "0", label: "Coupons" },
-            { key: "users" as const, value: "0", label: "Happy Users" },
-          ],
-        };
+  const stats = statsResult.status === "fulfilled" ? statsResult.value : FALLBACK_STATS;
   const categories = categoriesResult.status === "fulfilled" ? categoriesResult.value : [];
-  const allStores =
-    storesResult.status === "fulfilled" && Array.isArray(storesResult.value?.data)
-      ? storesResult.value.data
-      : [];
+  const storesValue = storesResult.status === "fulfilled" ? storesResult.value : { data: [] as Store[] };
+  const allStores = Array.isArray((storesValue as { data?: unknown }).data) ? ((storesValue as { data: Store[] }).data) : [];
   const featuredStores = buildFeaturedStores(allStores);
-
-  if (statsResult.status === "rejected") console.error("[home] stats failed:", statsResult.reason);
-  if (categoriesResult.status === "rejected") console.error("[home] categories failed:", categoriesResult.reason);
-  if (storesResult.status === "rejected") console.error("[home] stores failed:", storesResult.reason);
+  const floatingProducts = floatingProductsResult.status === "fulfilled" ? floatingProductsResult.value : [];
+  const popularSearches = popularSearchesResult.status === "fulfilled" ? popularSearchesResult.value : STATIC_POPULAR_SEARCHES;
+  const deals = dealsResult.status === "fulfilled" ? dealsResult.value : [];
+  const coupons = couponsResult.status === "fulfilled" ? couponsResult.value : [];
+  const featuredBrands = featuredBrandsResult.status === "fulfilled" ? featuredBrandsResult.value : [];
+  const sectionProducts = sectionProductsResult.status === "fulfilled" ? sectionProductsResult.value : EMPTY_SECTIONS;
 
   return (
     <div className="zh-page" style={{ position: "relative" }}>
@@ -205,31 +143,19 @@ export default async function ZorinoHomePage() {
         <div className="zh-hero-zone">
           <ZorinoHomeHero
             stats={stats.hero}
-            artworkSlot={
-              <Suspense fallback={<HeroArtwork floatingProducts={[]} />}>
-                <HeroArtworkSection />
-              </Suspense>
-            }
+            artworkSlot={<HeroArtwork floatingProducts={floatingProducts} />}
           />
 
           <div className="zh-hero-zone__tools">
             <div className="zh-hero-search">
-              <Suspense
-                fallback={
-                  <ZorinoHomeSearch popularSearches={STATIC_POPULAR_SEARCHES} />
-                }
-              >
-                <SearchSection />
-              </Suspense>
+              <ZorinoHomeSearch popularSearches={popularSearches} />
             </div>
 
             <div className="zh-categories-wrap">
               <ZorinoHomeCategories categories={categories} />
             </div>
 
-            <Suspense fallback={<HeroArtwork floatingProducts={[]} />}>
-              <HeroArtworkSection rotateOrbitProducts />
-            </Suspense>
+            <HeroArtwork floatingProducts={floatingProducts} rotateOrbitProducts />
           </div>
         </div>
 
@@ -239,41 +165,19 @@ export default async function ZorinoHomePage() {
 
         <HomeHeroBackground>
           <section className="zh-commerce" aria-label="Trending deals and coupons">
-            <Suspense
-              fallback={
-                <>
-                  <div className="zh-panel" aria-hidden style={{ minHeight: 560 }} />
-                  <div className="zh-panel" aria-hidden style={{ minHeight: 560 }} />
-                </>
-              }
-            >
-              <CommerceSection />
-            </Suspense>
+            <ZorinoHomeDealsPanel deals={deals} />
+            <ZorinoHomeCouponsPanel coupons={coupons} />
           </section>
         </HomeHeroBackground>
 
-        <Suspense
-          fallback={
-            <div className="zh-featured-brands-wrap" aria-hidden>
-              <div className="zh-panel" style={{ minHeight: 420 }} />
-            </div>
-          }
-        >
-          <FeaturedCouponBrandsSection />
-        </Suspense>
+        {featuredBrands.length > 0 ? (
+          <section className="zh-featured-brands-wrap" aria-label="Featured coupon brands">
+            <ZorinoHomeFeaturedCouponBrands brands={featuredBrands} />
+          </section>
+        ) : null}
 
         <section className="zh-product-sections-wrap" aria-label="Featured products">
-          <Suspense
-            fallback={
-              <div
-                className="zh-product-sections"
-                aria-hidden
-                style={{ minHeight: 900 }}
-              />
-            }
-          >
-            <ProductSectionsContent />
-          </Suspense>
+          <ZorinoHomeProductSections sections={sectionProducts} />
         </section>
 
         <section className="zh-cta-wrap" aria-label="Call to action">
