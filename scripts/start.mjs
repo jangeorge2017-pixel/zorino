@@ -13,8 +13,8 @@ const requestedMb = Number(
 );
 const maxOldSpaceMb =
   Number.isFinite(requestedMb) && requestedMb > 0
-    ? Math.min(300, Math.floor(requestedMb))
-    : 300;
+    ? Math.min(384, Math.floor(requestedMb))
+    : 384;
 const nodeOptions = `--max-old-space-size=${maxOldSpaceMb}`;
 console.log(`[start] NODE_OPTIONS=${nodeOptions}`);
 

@@ -8,9 +8,8 @@
 #   * the build context is trimmed by .dockerignore (node_modules, .next, the
 #     ~700MB backup archive, generated assets in scripts/).
 #
-# Node 20.9+ is required by Next.js 16; the previous node:18 image could not run
-# `next build` at all, which produced "RUN npm run build ... exit code 1".
-FROM node:22-alpine AS base
+# Node 20.9+ is required by Next.js 16; pin to a current LTS for matching prebuilds.
+FROM node:22.16.0-alpine AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
@@ -97,7 +96,7 @@ WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     HOME=/app \
-    NODE_OPTIONS=--max-old-space-size=180 \
+    NODE_OPTIONS=--max-old-space-size=320 \
     HOSTNAME="0.0.0.0" \
     PORT=10000
 
@@ -116,6 +115,6 @@ USER nextjs
 EXPOSE 10000
 
 # Standalone server starts faster and uses ~100-160MB RSS, well below the 512MB
-# Render container limit. The 200MB old-space cap leaves headroom for native
-# allocations. npm has no writable cache dir for the nextjs user.
-CMD ["sh", "-c", "export HOSTNAME=0.0.0.0; exec node --max-old-space-size=180 .next/standalone/server.js"]
+# Render container limit. The 320MB old-space cap leaves headroom for native
+# allocations (sharp/undici) without starving V8. npm has no writable cache dir.
+CMD ["sh", "-c", "export HOSTNAME=0.0.0.0; exec node --max-old-space-size=320 .next/standalone/server.js"]

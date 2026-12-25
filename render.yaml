@@ -34,17 +34,16 @@ services:
     # exits 1. `next build` sets NODE_ENV=production itself.
     # Build and runtime memory use an explicit old-space ceiling so V8 garbage
     # collects early instead of letting the heap grow until the 512MB container
-    # is killed (exit 134). Both build and the standalone server are capped at
-    # --max-old-space-size=400, which leaves native-allocation headroom under
-    # the container limit. `scripts/start.mjs` defaults to 400 too and accepts
-    # ZORINO_MAX_OLD_SPACE_MB to override per-environment.
+    # is killed (exit 134). 384MB leaves ~128MB native-allocation headroom for
+    # Node/undici/sharp while avoiding V8 OOM starvation that can SIGSEGV.
+    # `scripts/start.mjs` also defaults to 384 and caps overrides.
     buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
-    startCommand: NODE_OPTIONS=--max-old-space-size=400 npm run start
+    startCommand: NODE_OPTIONS=--max-old-space-size=384 npm run start
     envVars:
       - key: NODE_VERSION
-        value: "22"
+        value: "22.16.0"
       - key: NODE_OPTIONS
-        value: --max-old-space-size=400
+        value: --max-old-space-size=384
       - key: WEB_SUPABASE_ONLY
         value: "1"
       - key: HOMEPAGE_LIVE_FETCH

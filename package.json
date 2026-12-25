@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.12.0 <23"
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {
@@ -14,7 +14,7 @@
     "dev": "next dev",
     "dev:lan": "next dev --hostname 0.0.0.0",
     "build": "node scripts/build.mjs",
-    "start": "node --max-old-space-size=300 scripts/start.mjs",
+    "start": "node scripts/start.mjs",
     "lint": "node --max-old-space-size=2048 node_modules/eslint/bin/eslint.js",
     "typecheck": "tsc --noEmit",
     "generate:logo": "node scripts/generate-hero-z-logo-svg.mjs",
