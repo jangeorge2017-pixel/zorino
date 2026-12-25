@@ -63,7 +63,12 @@ async function HeroArtworkSection({
 }: {
   rotateOrbitProducts?: boolean;
 }) {
-  const floatingProducts = await getHeroFloatingProducts();
+  let floatingProducts: Awaited<ReturnType<typeof getHeroFloatingProducts>> = [];
+  try {
+    floatingProducts = await getHeroFloatingProducts();
+  } catch (error) {
+    console.error("[home] hero artwork failed:", error);
+  }
   return (
     <HeroArtwork
       floatingProducts={floatingProducts}
@@ -74,10 +79,14 @@ async function HeroArtworkSection({
 
 /** Trending deals + top coupons — streamed so they never block first paint. */
 async function CommerceSection() {
-  const [deals, coupons] = await Promise.all([
+  const [dealsResult, couponsResult] = await Promise.allSettled([
     getTrendingDeals(8),
     getTopCouponsForHomepage(4),
   ]);
+  const deals = dealsResult.status === "fulfilled" ? dealsResult.value : [];
+  const coupons = couponsResult.status === "fulfilled" ? couponsResult.value : [];
+  if (dealsResult.status === "rejected") console.error("[home] deals failed:", dealsResult.reason);
+  if (couponsResult.status === "rejected") console.error("[home] coupons failed:", couponsResult.reason);
 
   return (
     <>
@@ -89,13 +98,23 @@ async function CommerceSection() {
 
 /** Below-the-fold product grids — streamed independently of the shell. */
 async function ProductSectionsContent() {
-  const sectionProducts = await getHomepageSectionProducts();
+  let sectionProducts = { flash: [], priceDrops: [], newArrivals: [], topRated: [], editorsPicks: [] } as Awaited<ReturnType<typeof getHomepageSectionProducts>>;
+  try {
+    sectionProducts = await getHomepageSectionProducts();
+  } catch (error) {
+    console.error("[home] product sections failed:", error);
+  }
   return <ZorinoHomeProductSections sections={sectionProducts} />;
 }
 
 /** Search bar — live popular terms stream in without blocking the shell. */
 async function SearchSection() {
-  const popularSearches = await getPopularSearchesLive();
+  let popularSearches = STATIC_POPULAR_SEARCHES;
+  try {
+    popularSearches = await getPopularSearchesLive();
+  } catch (error) {
+    console.error("[home] popular searches failed:", error);
+  }
   return <ZorinoHomeSearch popularSearches={popularSearches} />;
 }
 
@@ -104,7 +123,13 @@ async function SearchSection() {
  * omitted entirely when no live coupons exist (no fabricated fallback offers).
  */
 async function FeaturedCouponBrandsSection() {
-  const brands = await getFeaturedCouponBrandsForHomepage(8);
+  let brands: Awaited<ReturnType<typeof getFeaturedCouponBrandsForHomepage>> = [];
+  try {
+    brands = await getFeaturedCouponBrandsForHomepage(8);
+  } catch (error) {
+    console.error("[home] featured brands failed:", error);
+    return null;
+  }
   if (brands.length === 0) return null;
 
   return (
@@ -132,14 +157,39 @@ function buildFeaturedStores(allStores: Store[]) {
 
 export default async function ZorinoHomePage() {
   // Keep the above-the-fold shell server-driven and cacheable.
-  const [stats, categories, storesResult] = await Promise.all([
+  const [statsResult, categoriesResult, storesResult] = await Promise.allSettled([
     getHomepageStats(),
     getHomepageCategories(),
     getStores({ includeAllActive: true }),
   ]);
 
-  const allStores = Array.isArray(storesResult.data) ? storesResult.data : [];
+  const stats =
+    statsResult.status === "fulfilled"
+      ? statsResult.value
+      : {
+          hero: [
+            { key: "stores" as const, value: "0", label: "Stores", tone: "purple" as const },
+            { key: "products" as const, value: "0", label: "Products", tone: "blue" as const },
+            { key: "coupons" as const, value: "0", label: "Coupons", tone: "green" as const },
+            { key: "tracking" as const, value: "Real-time", label: "Price Tracking", tone: "violet" as const },
+          ],
+          footer: [
+            { key: "stores" as const, value: "0", label: "Stores" },
+            { key: "products" as const, value: "0", label: "Products" },
+            { key: "coupons" as const, value: "0", label: "Coupons" },
+            { key: "users" as const, value: "0", label: "Happy Users" },
+          ],
+        };
+  const categories = categoriesResult.status === "fulfilled" ? categoriesResult.value : [];
+  const allStores =
+    storesResult.status === "fulfilled" && Array.isArray(storesResult.value?.data)
+      ? storesResult.value.data
+      : [];
   const featuredStores = buildFeaturedStores(allStores);
+
+  if (statsResult.status === "rejected") console.error("[home] stats failed:", statsResult.reason);
+  if (categoriesResult.status === "rejected") console.error("[home] categories failed:", categoriesResult.reason);
+  if (storesResult.status === "rejected") console.error("[home] stores failed:", storesResult.reason);
 
   return (
     <div className="zh-page" style={{ position: "relative" }}>

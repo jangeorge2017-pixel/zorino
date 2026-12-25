@@ -10,8 +10,18 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[global-error]", error?.message, error?.digest, error);
+    console.error("[global-error]", {
+      message: error?.message,
+      digest: error?.digest,
+      stack: error?.stack,
+    });
   }, [error]);
+
+  const technicalCode = error?.digest
+    ? `Error code: ${error.digest}`
+    : error?.message
+      ? `Error: ${error.message.slice(0, 80)}`
+      : undefined;
 
   return (
     <html lang="en">
@@ -46,6 +56,11 @@ export default function GlobalError({
           >
             Try Again
           </button>
+          {technicalCode ? (
+            <p style={{ color: "#6b7280", marginTop: 14, fontSize: 11 }}>
+              {technicalCode}
+            </p>
+          ) : null}
         </div>
       </body>
     </html>

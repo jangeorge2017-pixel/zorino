@@ -14,8 +14,18 @@ export default function Error({
   const t = useTranslations("common");
 
   useEffect(() => {
-    console.error("[locale-error]", error?.message, error?.digest, error);
+    console.error("[locale-error]", {
+      message: error?.message,
+      digest: error?.digest,
+      stack: error?.stack,
+    });
   }, [error]);
+
+  const technicalCode = error?.digest
+    ? `Error code: ${error.digest}`
+    : error?.message
+      ? `Error: ${error.message.slice(0, 80)}`
+      : undefined;
 
   return (
     <PageLayout>
@@ -23,6 +33,7 @@ export default function Error({
         title={t("somethingWentWrong")}
         description={t("pageLoadFailed")}
         onRetry={reset}
+        technicalCode={technicalCode}
       />
     </PageLayout>
   );
