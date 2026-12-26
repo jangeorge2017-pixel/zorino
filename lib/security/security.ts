@@ -109,6 +109,10 @@ export class RateLimiter {
     const validRequests = userRequests.filter((t) => now - t < this.windowMs);
     if (validRequests.length >= this.maxRequests) return false;
     validRequests.push(now);
+    if (this.fallbackRequests.size >= 500 && !this.fallbackRequests.has(identifier)) {
+      const oldest = this.fallbackRequests.keys().next().value;
+      if (oldest !== undefined) this.fallbackRequests.delete(oldest);
+    }
     this.fallbackRequests.set(identifier, validRequests);
     return true;
   }

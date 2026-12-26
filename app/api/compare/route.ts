@@ -1,12 +1,12 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import {
-  logMemoryUsage,
-  MEMORY_CACHE_MAX_ENTRIES,
-  MEMORY_CACHE_TTL_MS,
-  shouldSkipLiveFetch,
-} from "@/lib/memory-guard";
+import { logMemoryUsage, shouldSkipLiveFetch } from "@/lib/memory-guard";
+import { isWebSupabaseOnly } from "@/lib/sync/config";
 import { compareProductsForQuery } from "@/lib/data/multi-store-comparison";
 import { enqueueBackgroundTask } from "@/lib/utils/background-tasks";
+import {
+  readWebCacheEntry,
+  writeWebCacheEntry,
+} from "@/lib/utils/web-response-cache";
 import type { CompareOffer, CompareProductResult } from "@/services/compare";
 
 export const maxDuration = 60;
@@ -14,8 +14,6 @@ export const maxDuration = 60;
 const MAX_QUERY_LENGTH = 120;
 const MAX_COMPARE_GROUPS = 4;
 const DEFAULT_COMPARE_GROUPS = 3;
-const COMPARE_API_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
-const COMPARE_API_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 
 type SlimOffer = {
   id: string;
@@ -55,33 +53,13 @@ type CompareResponse = {
   products: SlimCompareProduct[];
 };
 
-type CompareCacheEntry = { body: CompareResponse; expiresAt: number };
-const compareApiCache = new Map<string, CompareCacheEntry>();
-
 function readCompareApiCache(key: string): CompareResponse | null {
-  const cached = compareApiCache.get(key);
-  if (!cached) return null;
-  if (cached.expiresAt <= Date.now()) {
-    compareApiCache.delete(key);
-    return null;
-  }
-  compareApiCache.delete(key);
-  compareApiCache.set(key, cached);
-  return cached.body;
+  return readWebCacheEntry<CompareResponse>(`api-compare:${key}`);
 }
 
 function writeCompareApiCache(key: string, body: CompareResponse): void {
   if (body.total <= 0 || body.products.length === 0) return;
-  compareApiCache.delete(key);
-  compareApiCache.set(key, {
-    body,
-    expiresAt: Date.now() + COMPARE_API_CACHE_TTL_MS,
-  });
-  while (compareApiCache.size > COMPARE_API_CACHE_MAX_ENTRIES) {
-    const oldest = compareApiCache.keys().next().value;
-    if (oldest === undefined) break;
-    compareApiCache.delete(oldest);
-  }
+  writeWebCacheEntry(`api-compare:${key}`, body);
 }
 
 function compareJson(body: CompareResponse): NextResponse {
@@ -163,7 +141,7 @@ export async function GET(req: NextRequest) {
     writeCompareApiCache(cacheKey, body);
 
     try {
-      if (!shouldSkipLiveFetch()) {
+      if (!isWebSupabaseOnly() && !shouldSkipLiveFetch()) {
         after(() => {
           enqueueBackgroundTask(`compare-warm:${cacheKey}`, async () => {
           const full = await compareProductsForQuery(query || productId, limit, { productId: productId || undefined });

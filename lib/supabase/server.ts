@@ -7,6 +7,7 @@ import {
   supabaseUrl,
   type SupabaseDb,
 } from "@/lib/supabase/config";
+import { isWebReadOnly } from "@/lib/sync/config";
 
 /** Server Component / Route Handler client (cookie-aware). */
 export async function createSupabaseServerClient(): Promise<SupabaseDb | null> {
@@ -34,6 +35,7 @@ export async function createSupabaseServerClient(): Promise<SupabaseDb | null> {
 
 /** Service-role client for scripts / trusted server jobs only. */
 export function createSupabaseServiceClient(): SupabaseDb | null {
+  if (isWebReadOnly()) return null;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serviceKey) return null;
   return createClient(supabaseUrl, serviceKey, {
@@ -43,8 +45,10 @@ export function createSupabaseServiceClient(): SupabaseDb | null {
 
 /** Generic anon client (no cookies) — useful for read-only server fetches. */
 export function createSupabaseAnonClient(): SupabaseDb | null {
-  const service = createSupabaseServiceClient();
-  if (service) return service;
+  if (!isWebReadOnly()) {
+    const service = createSupabaseServiceClient();
+    if (service) return service;
+  }
   if (!isSupabaseConfigured()) return null;
   return createClient(supabaseUrl!, supabaseAnonKey!, {
     auth: { persistSession: false, autoRefreshToken: false },

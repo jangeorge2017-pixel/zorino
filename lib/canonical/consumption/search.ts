@@ -40,7 +40,10 @@ import { analyzeSearchQueryIntent } from "@/lib/search/query-intent";
 import { filterStrictRelevantTitles } from "@/lib/search/relevance";
 import { enforceStrictDevicePool, passesStrictDeviceGuard } from "@/lib/search/accessory-exclusion";
 import { rankRawListings } from "@/lib/search/ranking";
-import { setBoundedCacheEntry } from "@/lib/utils/bounded-map-cache";
+import {
+  readWebCacheEntry,
+  writeWebCacheEntry,
+} from "@/lib/utils/web-response-cache";
 import {
   classifyListingCondition,
   enforceConditionDiversity,
@@ -57,17 +60,7 @@ import { isWebSupabaseOnly } from "@/lib/sync/config";
 
 const SURFACE = "search" as const;
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
 const PROVIDER_FETCH_TIMEOUT_MS = 8_000;
-const CANONICAL_SEARCH_CACHE_MAX_ENTRIES = 25;
-const canSearchCache = new Map<string, { items: SearchResultItem[]; expiresAt: number }>();
-
-function setCanonicalSearchCache(
-  key: string,
-  value: { items: SearchResultItem[]; expiresAt: number },
-): void {
-  setBoundedCacheEntry(canSearchCache, key, value, CANONICAL_SEARCH_CACHE_MAX_ENTRIES);
-}
 
 /** Test hook — replaces the live fetcher. */
 export type CanonicalSearchFetcher = (query: string) => Promise<{
@@ -358,8 +351,8 @@ export async function canonicalSearchProducts(
 
   const sort = sortBy ?? "relevance";
   const cacheKey = `canonical-search:${getSearchCacheVersion()}:${trimmed.toLowerCase()}:${capped}:sort:${sort}:cur:${guardCurrency}:fuzzy:${useFuzzyMatch}${originalQuery ? `:orig:${originalQuery.trim().toLowerCase()}` : ""}`;
-  const cached = canSearchCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.items.slice(0, capped);
+  const cached = readWebCacheEntry<SearchResultItem[]>(cacheKey);
+  if (cached) return cached.slice(0, capped);
 
   try {
     const inputs = await fetchCanonicalInputs(trimmed, capped, useFuzzyMatch, originalQuery);
@@ -384,19 +377,13 @@ export async function canonicalSearchProducts(
         ...(originalQuery ? { originalQuery } : {}),
       });
       if (legacy.length > 0) {
-        setCanonicalSearchCache(cacheKey, {
-          items: legacy,
-          expiresAt: Date.now() + CACHE_TTL_MS,
-        });
+        writeWebCacheEntry(cacheKey, legacy);
         return legacy;
       }
       return pooled.items;
     }
 
-    setCanonicalSearchCache(cacheKey, {
-      items: pooled.items,
-      expiresAt: Date.now() + CACHE_TTL_MS,
-    });
+    writeWebCacheEntry(cacheKey, pooled.items);
     return pooled.items;
   } catch {
     return searchProducts(trimmed, capped, {

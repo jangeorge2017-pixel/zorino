@@ -1,5 +1,4 @@
-import { cache as reactCache } from "react";
-import { unstable_cache } from "next/cache";
+import { cachedWebResponse } from "@/lib/utils/web-response-cache";
 import { getCategories } from "@/services/categories";
 import {
   getTopCoupons as fetchTopCoupons,
@@ -16,7 +15,6 @@ import {
   getIntegratedSectionProducts,
   getIntegratedTrendingDeals,
 } from "@/lib/integration/catalog-service";
-import { HOMEPAGE_LIVE_FETCH_ENABLED } from "@/lib/integration/homepage-fetch-profile";
 import { ZH_POPULAR_SEARCHES } from "@/lib/zorino-home/content";
 import {
   couponToFeaturedBrand,
@@ -35,24 +33,6 @@ import type {
   TopCouponCard,
   TrendingDealCard,
 } from "@/lib/types/entities";
-
-/**
- * Homepage data is global (not per-visitor), so the underlying Supabase reads
- * and the live "popular searches" call are cached in Next's Data Cache. Entries
- * are shared across requests/instances and revalidated in the background, so the
- * homepage render is no longer gated on database round-trips or a live API call.
- */
-const loadCategoriesCached = unstable_cache(
-  () => getCategories(),
-  ["homepage:categories"],
-  { revalidate: 3600, tags: ["homepage-categories"] },
-);
-
-const loadTopCouponsCached = unstable_cache(
-  (limit: number) => fetchTopCoupons(limit),
-  ["homepage:top-coupons"],
-  { revalidate: 600, tags: ["homepage-coupons"] },
-);
 
 const HERO_ORBIT_POSITIONS = [
   "orbit-top",
@@ -134,15 +114,15 @@ function mapProductRowToDeal(row: any): DbFallbackDeal | null {
   };
 }
 
-const getDbFallbackDealsCached = reactCache(
-  async (limit: number): Promise<TrendingDealCard[]> => {
+const loadDbFallbackDealPool = () =>
+  cachedWebResponse("homepage:db-fallback-deal-pool", async (): Promise<DbFallbackDeal[]> => {
     try {
       const supabase = createSupabaseAnonClient();
       if (!supabase) return [];
 
       const selectCols =
         "id, product_id, product_name, image_url, lowest_price, original_price, store_name, provider, affiliate_url, external_url, country_code, currency, model_key, computed_at, discount_percent";
-      const rowLimit = Math.min(Math.max(limit, 24), 40);
+      const rowLimit = 40;
 
       const runQuery = (orderBy: "discount_percent" | "id") =>
         supabase
@@ -168,17 +148,16 @@ const getDbFallbackDealsCached = reactCache(
           seen.add(key);
           out.push(deal);
         }
-        if (out.length >= limit) break;
+        if (out.length >= rowLimit) break;
       }
-      return distributeByStore(out, limit);
+      return out;
     } catch {
       return [];
     }
-  },
-);
+  });
 
 async function getDbFallbackDeals(limit = 24): Promise<TrendingDealCard[]> {
-  return getDbFallbackDealsCached(limit);
+  return distributeByStore(await loadDbFallbackDealPool(), limit);
 }
 
 function distributeByStore(items: DbFallbackDeal[], limit: number): TrendingDealCard[] {
@@ -299,7 +278,7 @@ export async function getTrendingDeals(limit = 4): Promise<TrendingDealCard[]> {
 /** Top coupons for homepage. */
 export async function getTopCouponsForHomepage(limit = 4): Promise<TopCouponCard[]> {
   try {
-    const { data, error } = await loadTopCouponsCached(limit);
+    const { data, error } = await fetchTopCoupons(limit);
     if (error || !Array.isArray(data)) return [];
     return data.map(couponToCard);
   } catch (error) {
@@ -412,13 +391,9 @@ export async function getHeroFloatingProducts(): Promise<FloatingProductCard[]> 
 
 /** Category grid from Supabase. */
 export async function getHomepageCategories(): Promise<HomepageCategoryItem[]> {
-  if (!HOMEPAGE_LIVE_FETCH_ENABLED) {
-    return withFallbackCategories([]);
-  }
-
-  let data: Awaited<ReturnType<typeof loadCategoriesCached>>["data"] = [];
+  let data: Awaited<ReturnType<typeof getCategories>>["data"] = [];
   try {
-    const result = await loadCategoriesCached();
+    const result = await getCategories();
     if (result.error || !Array.isArray(result.data)) {
       return withFallbackCategories([]);
     }
@@ -462,16 +437,18 @@ export async function getPopularSearches(): Promise<string[]> {
  * Products = maintained/exact real catalog size.
  * Coupons = active Supabase coupon rows.
  */
-async function countActiveSupabaseRows(
+function countActiveSupabaseRows(
   table: "stores" | "coupons",
 ): Promise<number | null> {
-  const supabase = createSupabaseAnonClient();
-  if (!supabase) return null;
-  const { count, error } = await supabase
-    .from(table)
-    .select("id", { count: "exact", head: true })
-    .eq("is_active", true);
-  return error ? null : (count ?? 0);
+  return cachedWebResponse(`homepage:count:${table}`, async () => {
+    const supabase = createSupabaseAnonClient();
+    if (!supabase) return null;
+    const { count, error } = await supabase
+      .from(table)
+      .select("id", { count: "exact", head: true })
+      .eq("is_active", true);
+    return error ? null : (count ?? 0);
+  });
 }
 
 async function loadHomepageStats(): Promise<{
@@ -481,9 +458,9 @@ async function loadHomepageStats(): Promise<{
   const [storeCountResult, couponCountResult, productCountResult] = await Promise.all([
     countActiveSupabaseRows("stores").catch(() => null),
     countActiveSupabaseRows("coupons").catch(() => null),
-    import("@/lib/integration/database-catalog")
-      .then(({ getRealCatalogProductCount }) => getRealCatalogProductCount(true))
-      .catch(() => 0),
+      import("@/lib/integration/database-catalog")
+        .then(({ getRealCatalogProductCount }) => getRealCatalogProductCount())
+        .catch(() => 0),
   ]);
 
   let storeCount = storeCountResult ?? 0;
@@ -523,14 +500,9 @@ async function loadHomepageStats(): Promise<{
 
 /** Homepage stats — cached with the catalog so the exact product/store counts
  *  aren't recomputed (and the DB isn't hit) on every homepage render. */
-export const getHomepageStats = unstable_cache(
-  loadHomepageStats,
-  ["homepage:stats-v6"],
-  {
-    revalidate: 300,
-    tags: ["homepage-catalog", "homepage-stats", "homepage-stores", "homepage-coupons"],
-  },
-);
+export function getHomepageStats() {
+  return cachedWebResponse("homepage:stats", loadHomepageStats);
+}
 
 /** Active stores for /stores page. */
 export async function getStoresForPage() {

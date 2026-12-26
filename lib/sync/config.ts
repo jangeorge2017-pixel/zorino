@@ -64,6 +64,11 @@ export function isWebSupabaseOnly(): boolean {
   return (process.env.GITHUB_ACTIONS ?? "").trim().toLowerCase() !== "true";
 }
 
+export function isWebReadOnly(): boolean {
+  const value = (process.env.WEB_SUPABASE_ONLY ?? "").trim().toLowerCase();
+  return value === "1" || value === "true";
+}
+
 export function getCronSecret(): string | undefined {
   return process.env.CRON_SECRET;
 }

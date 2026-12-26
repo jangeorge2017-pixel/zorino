@@ -73,7 +73,7 @@ export type AdmittedMerchantRegistry = {
   source: "database" | "manifest";
 };
 
-const REGISTRY_TTL_MS = 5 * 60 * 1000;
+const REGISTRY_TTL_MS = 10 * 60 * 1000;
 let cached: { at: number; value: AdmittedMerchantRegistry } | null = null;
 let inflight: Promise<AdmittedMerchantRegistry> | null = null;
 
@@ -109,8 +109,9 @@ export async function getAdmittedMerchantRegistry(): Promise<AdmittedMerchantReg
     const { data, error } = await supabase
       .from("stores")
       .select("name, slug, admitted_campaign_id, logo_url, website")
-      .eq("admitted_network", "admitad")
-      .eq("is_active", true);
+      .eq("is_active", true)
+      .or("admitted_network.eq.admitad,slug.like.admitad-%")
+      .limit(1000);
 
     if (error) {
       if (!error.message.includes("admitted_network")) {
@@ -118,18 +119,6 @@ export async function getAdmittedMerchantRegistry(): Promise<AdmittedMerchantReg
       }
     } else if (Array.isArray(data)) {
       collected.push(...(data as typeof collected));
-    }
-
-    // Include legacy/derived admitad merchant rows even when admitted_network
-    // metadata is missing, so old/new active campaigns remain allowed.
-    const { data: slugRows, error: slugError } = await supabase
-      .from("stores")
-      .select("name, slug, admitted_campaign_id, logo_url, website")
-      .eq("is_active", true)
-      .like("slug", "admitad-%");
-
-    if (!slugError && Array.isArray(slugRows)) {
-      collected.push(...(slugRows as typeof collected));
     }
 
     if (collected.length === 0) return manifestRegistry;

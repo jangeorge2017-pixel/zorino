@@ -1,12 +1,12 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import {
-  logMemoryUsage,
-  MEMORY_CACHE_MAX_ENTRIES,
-  MEMORY_CACHE_TTL_MS,
-  shouldSkipLiveFetch,
-} from "@/lib/memory-guard";
+import { logMemoryUsage, shouldSkipLiveFetch } from "@/lib/memory-guard";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
+import { isWebSupabaseOnly } from "@/lib/sync/config";
 import { enqueueBackgroundTask } from "@/lib/utils/background-tasks";
+import {
+  readWebCacheEntry,
+  writeWebCacheEntry,
+} from "@/lib/utils/web-response-cache";
 import { fetchLiveMultiStoreFallback, LIVE_MULTI_STORE_MIN_STORES } from "@/lib/search/live-store-fallback";
 import type { CurrencyCode } from "@/lib/international/config";
 import { isSupportedCountry, type CountryCode } from "@/lib/international/config";
@@ -24,41 +24,22 @@ import { combinedSearchTokens } from "@/lib/integration/word-match-filter";
 export const maxDuration = 30;
 
 const MAX_QUERY_LENGTH = 120;
-const SEARCH_API_CACHE_TTL_MS = MEMORY_CACHE_TTL_MS;
-const SEARCH_API_CACHE_MAX_ENTRIES = MEMORY_CACHE_MAX_ENTRIES;
 const SEARCH_DB_TIMEOUT_MS = 1_500;
 const LIVE_FALLBACK_TIMEOUT_MS = 1_800;
 const SEARCH_DB_ROW_LIMIT = 160;
 const SEARCH_LIVE_FALLBACK_MIN_STORES = LIVE_MULTI_STORE_MIN_STORES;
 const SEARCH_ROW_SELECT =
-  "id,product_name,product_name_normalized,lowest_price,original_price,store_name,provider,image_url,affiliate_url,external_url,category,currency,country_code";
-
-type SearchApiCacheEntry = { body: unknown; expiresAt: number };
-const searchApiCache = new Map<string, SearchApiCacheEntry>();
+  "id,product_name,lowest_price,original_price,store_name,provider,image_url,affiliate_url,external_url,category,currency,country_code";
 
 function readSearchApiCache(key: string): unknown | null {
-  const cached = searchApiCache.get(key);
-  if (!cached) return null;
-  if (cached.expiresAt <= Date.now()) {
-    searchApiCache.delete(key);
-    return null;
-  }
-  searchApiCache.delete(key);
-  searchApiCache.set(key, cached);
-  return cached.body;
+  return readWebCacheEntry(key);
 }
 
 function writeSearchApiCache(key: string, body: unknown): void {
   const total = (body as { total?: number } | null)?.total ?? 0;
   const products = (body as { products?: unknown[] } | null)?.products;
   if (total <= 0 || !Array.isArray(products) || products.length === 0) return;
-  searchApiCache.delete(key);
-  searchApiCache.set(key, { body, expiresAt: Date.now() + SEARCH_API_CACHE_TTL_MS });
-  while (searchApiCache.size > SEARCH_API_CACHE_MAX_ENTRIES) {
-    const oldest = searchApiCache.keys().next().value;
-    if (oldest === undefined) break;
-    searchApiCache.delete(oldest);
-  }
+  writeWebCacheEntry(key, body);
 }
 
 function searchJson(body: unknown): NextResponse {
@@ -94,7 +75,6 @@ const GENERIC_QUERY_WORDS = new Set([
 type SearchRow = {
   id?: string | number;
   product_name?: string | null;
-  product_name_normalized?: string | null;
   lowest_price?: number | string | null;
   original_price?: number | string | null;
   store_name?: string | null;
@@ -388,6 +368,7 @@ async function assembleSearchProducts(
   // for cold queries (0 DB hits) with a strict timeout.
   if (
     merged.length === 0 &&
+    !isWebSupabaseOnly() &&
     !shouldSkipLiveFetch() &&
     trimmed.length >= 2 &&
     distinctDbStores() < SEARCH_LIVE_FALLBACK_MIN_STORES
@@ -596,7 +577,7 @@ export async function GET(req: NextRequest) {
     // genuine offers. Bounded globally (max 2 concurrent, deduped per query)
     // and never allowed to block or crash the request.
     try {
-      if (!shouldSkipLiveFetch() && trimmed.length >= 2) {
+      if (!isWebSupabaseOnly() && !shouldSkipLiveFetch() && trimmed.length >= 2) {
         after(() => {
           enqueueBackgroundTask(`search-warm:${cacheKey}`, async () => {
           const warm = await assembleSearchProducts({

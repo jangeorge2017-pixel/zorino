@@ -1501,8 +1501,8 @@ export async function getSyncedStoreResultsFromDatabase(
   });
 }
 
-const PER_STORE_SLICE_CACHE_TTL_MS = 5 * 60_000;
-const PER_STORE_SLICE_CACHE_MAX_ENTRIES = 25;
+const PER_STORE_SLICE_CACHE_TTL_MS = 10 * 60_000;
+const PER_STORE_SLICE_CACHE_MAX_ENTRIES = 150;
 const PER_STORE_PROVIDER_VARIANTS: Readonly<Record<string, readonly string[]>> = {
   "amazon-eg": ["amazon-eg"],
   noon: ["noon", "noon-eg"],
@@ -1659,8 +1659,8 @@ export async function getPerStoreSearchSlicesFromDatabase(
 }
 
 const SEARCH_CANDIDATE_POOL_LIMIT = 80;
-const SEARCH_RESULT_CACHE_TTL_MS = 5 * 60_000;
-const SEARCH_RESULT_CACHE_MAX_ENTRIES = 25;
+const SEARCH_RESULT_CACHE_TTL_MS = 10 * 60_000;
+const SEARCH_RESULT_CACHE_MAX_ENTRIES = 150;
 
 type SearchResultCacheEntry = {
   items: SearchResultItem[];
@@ -1863,8 +1863,8 @@ export type DeviceDbLegOptions = {
   originalQuery?: string;
 };
 
-const DEVICE_SEARCH_COUNT_CACHE_TTL_MS = 5 * 60_000;
-const DEVICE_SEARCH_COUNT_CACHE_MAX_ENTRIES = 25;
+const DEVICE_SEARCH_COUNT_CACHE_TTL_MS = 10 * 60_000;
+const DEVICE_SEARCH_COUNT_CACHE_MAX_ENTRIES = 150;
 const deviceSearchCountCache = new Map<string, { count: number; expiresAt: number }>();
 
 function setDeviceSearchCountCache(

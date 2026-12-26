@@ -3,6 +3,7 @@ import { getSearchResultsPage } from "@/lib/data/homepage";
 import { SEARCH_ENGINE_DEFAULTS } from "@/lib/search/types";
 import { type CurrencyCode } from "@/lib/international/config";
 import { resolveCurrencyForRequest, detectCountryFromHeaders } from "@/lib/international/detect";
+import { cachedWebResponse } from "@/lib/utils/web-response-cache";
 
 export const maxDuration = 60;
 
@@ -33,12 +34,15 @@ export async function GET(req: NextRequest) {
   // same currency the rendered page uses.
   const country = detectCountryFromHeaders(req);
   const currencyCode = resolveCurrencyForRequest(req, country) as CurrencyCode;
-  const page = await getSearchResultsPage(
-    q,
-    Number.isFinite(offset) ? Math.min(Math.max(0, Math.floor(offset)), MAX_OFFSET) : 0,
-    Number.isFinite(limit) ? Math.min(Math.max(1, limit), SEARCH_ENGINE_DEFAULTS.PAGE_SIZE) : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
-    sort,
-    currencyCode,
+  const safeOffset = Number.isFinite(offset)
+    ? Math.min(Math.max(0, Math.floor(offset)), MAX_OFFSET)
+    : 0;
+  const safeLimit = Number.isFinite(limit)
+    ? Math.min(Math.max(1, limit), SEARCH_ENGINE_DEFAULTS.PAGE_SIZE)
+    : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE;
+  const cacheKey = `api-search-paged:${q.toLowerCase()}|${safeOffset}|${safeLimit}|${sort}|${currencyCode}`;
+  const page = await cachedWebResponse(cacheKey, () =>
+    getSearchResultsPage(q, safeOffset, safeLimit, sort, currencyCode),
   );
   return searchJson(page);
 }

@@ -19,6 +19,7 @@ import { enrichCompareResults } from "@/lib/data/multi-store-comparison";
 import { searchProductsSurface } from "./search";
 import { getSearchResultsFromDatabase } from "@/lib/integration/database-catalog";
 import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
+import { cachedWebResponse } from "@/lib/utils/web-response-cache";
 
 export const COMPARE_QUERIES = ["laptop", "monitor", "earbuds", "smartwatch"] as const;
 
@@ -108,12 +109,14 @@ async function fetchCompareSeed(
 export async function canonicalCompareProducts(
   limit = 6,
 ): Promise<CompareProductResult[]> {
-  const perQuery = Math.max(4, Math.ceil(limit / 2));
-  const batches = await Promise.all(
-    COMPARE_QUERIES.map((query) => fetchCompareSeed(query, perQuery).catch(() => [])),
-  );
+  return cachedWebResponse(`canonical:compare:${limit}`, async () => {
+    const perQuery = Math.max(4, Math.ceil(limit / 2));
+    const batches = await Promise.all(
+      COMPARE_QUERIES.map((query) => fetchCompareSeed(query, perQuery).catch(() => [])),
+    );
 
-  const items = dedupeById(batches.flat());
-  const baseProducts = items.slice(0, limit).map(searchItemToCompareResult);
-  return enrichCompareResults(baseProducts);
+    const items = dedupeById(batches.flat());
+    const baseProducts = items.slice(0, limit).map(searchItemToCompareResult);
+    return enrichCompareResults(baseProducts);
+  });
 }

@@ -1,6 +1,8 @@
+import { isWebSupabaseOnly } from "@/lib/sync/config";
+
 export const MEMORY_PRESSURE_RSS_MB = 340;
-export const MEMORY_CACHE_TTL_MS = 5 * 60 * 1000;
-export const MEMORY_CACHE_MAX_ENTRIES = 100;
+export const MEMORY_CACHE_TTL_MS = 10 * 60 * 1000;
+export const MEMORY_CACHE_MAX_ENTRIES = 150;
 export const MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 type GlobalWithGc = typeof globalThis & { gc?: () => void };
@@ -53,7 +55,7 @@ export function checkMemoryPressure(reason = ""): MemoryGuardSnapshot {
 }
 
 export function shouldSkipLiveFetch(): boolean {
-  return checkMemoryPressure("live-fetch").pressure;
+  return isWebSupabaseOnly() || checkMemoryPressure("live-fetch").pressure;
 }
 
 export function logMemoryUsage(label: string): MemoryGuardSnapshot {

@@ -25,6 +25,7 @@ import { resolveMarketplaceId } from "@/lib/search/resolve-marketplace-id";
 import { STUB_PROVIDER_IDS } from "@/lib/providers/registry";
 import { filterAdmittedCatalogItems } from "@/lib/integration/admitted-network";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import { cachedWebResponse } from "@/lib/utils/web-response-cache";
 import { shouldSkipLiveFetch } from "@/lib/memory-guard";
 import {
   resolveCatalogSnapshot,
@@ -96,11 +97,13 @@ async function computeMergedCatalog(): Promise<{
   complete: boolean;
 }> {
   if (isWebSupabaseOnly()) {
-    const { getCatalogItemsFromDatabase } = await import(
-      "@/lib/integration/database-catalog"
-    );
     return {
-      items: await getCatalogItemsFromDatabase().catch(() => [] as NormalizedCatalogItem[]),
+      items: await cachedWebResponse("catalog:db-items", async () => {
+        const { getCatalogItemsFromDatabase } = await import(
+          "@/lib/integration/database-catalog"
+        );
+        return getCatalogItemsFromDatabase().catch(() => [] as NormalizedCatalogItem[]);
+      }),
       complete: false,
     };
   }
@@ -319,18 +322,19 @@ const getCatalogItems = reactCache(async (): Promise<NormalizedCatalogItem[]> =>
     getHomepageCatalogItemsFromDatabase,
   } = await import("@/lib/integration/database-catalog");
 
-  const loadDbCatalog = async (): Promise<NormalizedCatalogItem[]> => {
-    const directItems = await getHomepageCatalogItemsFromDatabase().catch(
-      () => [] as NormalizedCatalogItem[],
-    );
-    if (directItems.length > 0) {
-      return applyCanonicalCatalogIfEnabled(directItems);
-    }
-    const dbItems = await getCatalogItemsFromDatabase().catch(
-      () => [] as NormalizedCatalogItem[],
-    );
-    return await filterAdmittedCatalogItems(applyCanonicalCatalogIfEnabled(dbItems));
-  };
+  const loadDbCatalog = (): Promise<NormalizedCatalogItem[]> =>
+    cachedWebResponse("homepage:catalog-db", async () => {
+      const directItems = await getHomepageCatalogItemsFromDatabase().catch(
+        () => [] as NormalizedCatalogItem[],
+      );
+      if (directItems.length > 0) {
+        return applyCanonicalCatalogIfEnabled(directItems);
+      }
+      const dbItems = await getCatalogItemsFromDatabase().catch(
+        () => [] as NormalizedCatalogItem[],
+      );
+      return await filterAdmittedCatalogItems(applyCanonicalCatalogIfEnabled(dbItems));
+    });
 
   if (shouldSkipLiveFetch() || !HOMEPAGE_LIVE_FETCH_ENABLED || isWebSupabaseOnly()) {
     return loadDbCatalog();

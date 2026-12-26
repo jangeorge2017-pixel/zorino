@@ -16,7 +16,7 @@ import {
 } from "@/lib/affiliate/product-url";
 import { affiliateRateLimiter, enforceRateLimit } from "@/lib/security/api-rate-limit";
 import { clampString } from "@/lib/security/input";
-import { createSupabaseServiceClient } from "@/lib/supabase/server";
+import { createSupabaseAnonClient } from "@/lib/supabase/server";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
 
 /** Track click and redirect to the affiliate destination URL. */
@@ -57,7 +57,7 @@ export async function GET(request: Request) {
   let storeWebsite: string | null = null;
   let storeId: string | null = null;
   if (storeSlug) {
-    const supabase = createSupabaseServiceClient();
+    const supabase = createSupabaseAnonClient();
     if (supabase) {
       const { data } = await supabase
         .from("stores")

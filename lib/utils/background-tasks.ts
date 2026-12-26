@@ -9,6 +9,7 @@
  */
 
 import { shouldSkipLiveFetch } from "@/lib/memory-guard";
+import { isWebReadOnly } from "@/lib/sync/config";
 
 const MAX_CONCURRENT_TASKS = 2;
 const MAX_QUEUED_TASKS = 16;
@@ -58,6 +59,7 @@ export function enqueueBackgroundTask(
   key: string,
   run: () => Promise<unknown>,
 ): boolean {
+  if (isWebReadOnly()) return false;
   if (!key || activeKeys.has(key) || queuedKeys.has(key)) return false;
   if (queue.length >= MAX_QUEUED_TASKS) return false;
 

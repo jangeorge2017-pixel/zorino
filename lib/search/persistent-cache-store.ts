@@ -6,6 +6,7 @@ import { getSearchCacheVersion } from "@/lib/search/cache-version";
 import type { SearchSortMode } from "@/lib/search/types";
 import { supabaseUrl } from "@/lib/supabase/config";
 import { createSupabaseServiceClient } from "@/lib/supabase/server";
+import { isWebReadOnly } from "@/lib/sync/config";
 
 /** How long a cached search pool stays "fresh" before a background refresh. */
 export const PERSISTENT_SEARCH_TTL_MS = 30 * 60 * 1000;
@@ -69,6 +70,7 @@ export type PersistentSearchEntry = {
 
 /** True only when the server can actually read/write the cache table. */
 export function isPersistentSearchCacheEnabled(): boolean {
+  if (isWebReadOnly()) return false;
   return Boolean(supabaseUrl && process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
