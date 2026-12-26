@@ -102,7 +102,7 @@ export default function ZorinoHomeTrendingDealCard({
         </p>
       </div>
 
-      <Link href={compareHref} className="zh-td-card__cta">
+      <Link href={compareHref} prefetch={false} className="zh-td-card__cta">
         {tCommon("comparePrices")}
         <ChevronRight size={15} aria-hidden />
       </Link>

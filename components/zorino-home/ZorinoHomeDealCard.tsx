@@ -107,7 +107,7 @@ export default function ZorinoHomeDealCard({ deal }: { deal: TrendingDealCard })
         <ZorinoHomeSparkline values={deal.priceHistory} rising={increased} />
       </div>
 
-      <Link href={compareHref} className="zh-deal-card__cta">
+      <Link href={compareHref} prefetch={false} className="zh-deal-card__cta">
         {tCommon("comparePrices")}
         <ChevronRight size={16} aria-hidden />
       </Link>
