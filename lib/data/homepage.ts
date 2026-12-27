@@ -440,36 +440,58 @@ export async function getPopularSearches(): Promise<string[]> {
 function countActiveSupabaseRows(
   table: "stores" | "coupons",
 ): Promise<number | null> {
-  return cachedWebResponse(`homepage:count:${table}`, async () => {
-    const supabase = createSupabaseAnonClient();
-    if (!supabase) return null;
-    const { count, error } = await supabase
-      .from(table)
-      .select("id", { count: "exact", head: true })
-      .eq("is_active", true);
-    return error ? null : (count ?? 0);
-  });
+  return cachedWebResponse(
+    `homepage:count:${table}`,
+    async () => {
+      const supabase = createSupabaseAnonClient();
+      if (!supabase) return null;
+      const { count, error } = await supabase
+        .from(table)
+        .select("id", { count: "exact", head: true })
+        .eq("is_active", true);
+      return error ? null : (count ?? 0);
+    },
+    { shouldCache: (count) => typeof count === "number" && count > 0 },
+  );
 }
 
-async function loadHomepageStats(): Promise<{
+type HomepageStats = {
   hero: HeroStatItem[];
   footer: FooterStatItem[];
-}> {
+};
+
+const DEGRADED_HOMEPAGE_STATS: HomepageStats = {
+  hero: [
+    { key: "stores", value: "0", label: "Stores", tone: "purple" },
+    { key: "products", value: "0", label: "Products", tone: "blue" },
+    { key: "coupons", value: "0", label: "Coupons", tone: "green" },
+    { key: "tracking", value: "Real-time", label: "Price Tracking", tone: "violet" },
+  ],
+  footer: [
+    { key: "stores", value: "0", label: "Stores" },
+    { key: "products", value: "0", label: "Products" },
+    { key: "coupons", value: "0", label: "Coupons" },
+    { key: "users", value: "0", label: "Happy Users" },
+  ],
+};
+
+async function loadHomepageStats(): Promise<HomepageStats | null> {
   const [storeCountResult, couponCountResult, productCountResult] = await Promise.all([
     countActiveSupabaseRows("stores").catch(() => null),
     countActiveSupabaseRows("coupons").catch(() => null),
-      import("@/lib/integration/database-catalog")
-        .then(({ getRealCatalogProductCount }) => getRealCatalogProductCount())
-        .catch(() => 0),
+    import("@/lib/integration/database-catalog")
+      .then(({ getRealCatalogProductCount }) => getRealCatalogProductCount())
+      .catch(() => 0),
   ]);
 
   let storeCount = storeCountResult ?? 0;
   if (storeCountResult === null) {
     try {
-      const { data } = await getStores();
+      const { data, error } = await getStores({ includeAllActive: true });
+      if (error) return null;
       storeCount = data?.length ?? 0;
     } catch {
-      storeCount = 0;
+      return null;
     }
   }
 
@@ -478,9 +500,11 @@ async function loadHomepageStats(): Promise<{
     try {
       couponCount = await getActiveCouponCount();
     } catch {
-      couponCount = 0;
+      return null;
     }
   }
+
+  if (storeCount <= 0 || couponCount <= 0 || productCountResult <= 0) return null;
 
   return {
     hero: [
@@ -500,8 +524,10 @@ async function loadHomepageStats(): Promise<{
 
 /** Homepage stats — cached with the catalog so the exact product/store counts
  *  aren't recomputed (and the DB isn't hit) on every homepage render. */
-export function getHomepageStats() {
-  return cachedWebResponse("homepage:stats", loadHomepageStats);
+export function getHomepageStats(): Promise<HomepageStats> {
+  return cachedWebResponse("homepage:stats", async () => (await loadHomepageStats()) ?? DEGRADED_HOMEPAGE_STATS, {
+    shouldCache: (stats) => stats.hero[0].value !== "0" && stats.hero[2].value !== "0",
+  });
 }
 
 /** Active stores for /stores page. */

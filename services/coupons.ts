@@ -8,16 +8,11 @@ import {
 } from "@/lib/integration/admitted-network";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
 import type { Coupon, ServiceResult } from "@/lib/types/entities";
-import { cachedWebResponse, WEB_CACHE_TTL_MS } from "@/lib/utils/web-response-cache";
+import { cachedWebResponse } from "@/lib/utils/web-response-cache";
 
 type CouponWithStore = CouponRow & { stores: StoreRow };
 
-const COUPON_SELECT =
-  "id, store_id, code, title, offer, min_spend, discount, discount_type, currency, used_times, verified, is_active, affiliate_url, stores!inner(id, name, name_ar, slug, logo_url, logo_initial, website, admitted_network, is_active)";
-
-function bucketNowIso(): string {
-  return new Date(Math.floor(Date.now() / WEB_CACHE_TTL_MS) * WEB_CACHE_TTL_MS).toISOString();
-}
+const COUPON_SELECT = "*, stores!inner(*)";
 
 /**
  * Coupon store allowlist: the approved Admitad master plus the blended
@@ -51,7 +46,7 @@ function toCoupons(rows: CouponWithStore[]): Coupon[] {
 
 export async function getTopCoupons(limit = 4): Promise<ServiceResult<Coupon[]>> {
   return cachedWebResponse(`coupons:top:${limit}`, async () => {
-    const now = bucketNowIso();
+    const now = new Date().toISOString();
     const supabase = createSupabaseAnonClient();
     if (!supabase) {
       return { data: [], error: "Supabase not configured" };
@@ -82,7 +77,7 @@ export async function getTopCoupons(limit = 4): Promise<ServiceResult<Coupon[]>>
 
 export async function getAllCoupons(limit = 48): Promise<ServiceResult<Coupon[]>> {
   return cachedWebResponse(`coupons:all:${limit}`, async () => {
-    const now = bucketNowIso();
+    const now = new Date().toISOString();
     const supabase = createSupabaseAnonClient();
     if (!supabase) {
       return { data: [], error: "Supabase not configured" };
@@ -113,7 +108,7 @@ export async function getAllCoupons(limit = 48): Promise<ServiceResult<Coupon[]>
 
 export async function getCouponsByStore(storeId: string): Promise<ServiceResult<Coupon[]>> {
   return cachedWebResponse(`coupons:store:${storeId.toLowerCase()}`, async () => {
-    const now = bucketNowIso();
+    const now = new Date().toISOString();
     const supabase = createSupabaseAnonClient();
     if (!supabase) {
       return { data: [], error: "Supabase not configured" };
@@ -145,7 +140,7 @@ export async function getCouponsByStore(storeId: string): Promise<ServiceResult<
 /** Real count of currently active blended-network coupons. */
 export async function getActiveCouponCount(): Promise<number> {
   return cachedWebResponse("coupons:active-count", async () => {
-    const now = bucketNowIso();
+    const now = new Date().toISOString();
     const supabase = createSupabaseAnonClient();
     if (!supabase) return 0;
 

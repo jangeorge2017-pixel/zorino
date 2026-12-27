@@ -29,6 +29,18 @@ export function writeWebCacheEntry<T>(
   );
 }
 
+function isEmptyOrZeroFallback(value: unknown): boolean {
+  if (value === null || value === undefined || value === 0) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") {
+    const obj = value as { data?: unknown; total?: unknown; products?: unknown };
+    if (Array.isArray(obj.data) && obj.data.length === 0) return true;
+    if (Array.isArray(obj.products) && obj.products.length === 0) return true;
+    if (obj.total === 0) return true;
+  }
+  return false;
+}
+
 export async function cachedWebResponse<T>(
   key: string,
   loader: () => Promise<T>,
@@ -43,7 +55,10 @@ export async function cachedWebResponse<T>(
   const promise = Promise.resolve()
     .then(loader)
     .then((value) => {
-      if (!options?.shouldCache || options.shouldCache(value)) {
+      const shouldCache = options?.shouldCache
+        ? options.shouldCache(value)
+        : !isEmptyOrZeroFallback(value);
+      if (shouldCache) {
         writeWebCacheEntry(key, value, options?.ttlMs);
       }
       return value;

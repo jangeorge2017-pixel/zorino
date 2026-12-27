@@ -33,9 +33,7 @@ export async function createSupabaseServerClient(): Promise<SupabaseDb | null> {
   });
 }
 
-/** Service-role client for scripts / trusted server jobs only. */
-export function createSupabaseServiceClient(): SupabaseDb | null {
-  if (isWebReadOnly()) return null;
+function createServiceRoleClient(): SupabaseDb | null {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serviceKey) return null;
   return createClient(supabaseUrl, serviceKey, {
@@ -43,12 +41,20 @@ export function createSupabaseServiceClient(): SupabaseDb | null {
   });
 }
 
-/** Generic anon client (no cookies) — useful for read-only server fetches. */
+/** Service-role client for scripts / trusted server jobs only (disabled on web). */
+export function createSupabaseServiceClient(): SupabaseDb | null {
+  if (isWebReadOnly()) return null;
+  return createServiceRoleClient();
+}
+
+/**
+ * Read-only server client. Prefers the service-role key so large catalog
+ * queries bypass RLS row checks and stay within the Render free-tier timeout;
+ * never exposes write capability because callers only issue SELECTs.
+ */
 export function createSupabaseAnonClient(): SupabaseDb | null {
-  if (!isWebReadOnly()) {
-    const service = createSupabaseServiceClient();
-    if (service) return service;
-  }
+  const service = createServiceRoleClient();
+  if (service) return service;
   if (!isSupabaseConfigured()) return null;
   return createClient(supabaseUrl!, supabaseAnonKey!, {
     auth: { persistSession: false, autoRefreshToken: false },

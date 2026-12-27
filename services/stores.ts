@@ -35,9 +35,8 @@ const PROVIDER_INTEGRATION_TYPES = new Set([
   "partner",
 ]);
 const STORE_SELECT =
-  "id, name, name_ar, slug, logo_url, logo_initial, website, integration_type, affiliate_program, commission_rate, supported_regions, supported_currencies, external_store_id, admitted_network, is_active";
+  "id, name, name_ar, slug, logo_url, logo_initial, website, integration_type, affiliate_program, commission_rate, supported_regions, supported_currencies, external_store_id, admitted_network, admitted_campaign_id, is_active";
 const MAX_STORE_LIMIT = 100;
-const MAX_ALL_ACTIVE_STORES = 300;
 
 function providerStoreFromId(providerId: ProductionProviderId): Store | null {
   const meta = getProviderStoreMeta(providerId);
@@ -103,17 +102,21 @@ export async function getStores(options?: {
 
     let rows: StoreRow[] = [];
     if (includeAllActive) {
-      const { data, error } = await supabase
-        .from("stores")
-        .select(STORE_SELECT)
-        .eq("is_active", true)
-        .order("name")
-        .limit(MAX_ALL_ACTIVE_STORES);
-
-      if (error) {
-        return { data: configuredProviderStores(), error: error.message };
+      const pageSize = 100;
+      for (let from = 0; from < 5000; from += pageSize) {
+        const { data: page, error: pageError } = await supabase
+          .from("stores")
+          .select(STORE_SELECT)
+          .eq("is_active", true)
+          .order("name")
+          .range(from, from + pageSize - 1);
+        if (pageError) {
+          return { data: configuredProviderStores(), error: pageError.message };
+        }
+        const batch = (page as unknown as StoreRow[] | null) ?? [];
+        rows.push(...batch);
+        if (batch.length < pageSize) break;
       }
-      rows = ((data as unknown as StoreRow[] | null) ?? []);
     } else {
       const { data, error } = await supabase
         .from("stores")
@@ -147,7 +150,7 @@ export async function getStores(options?: {
       return true;
     });
     return { data: includeAllActive ? filtered : filtered.slice(0, limit), error: null };
-  });
+  }, { shouldCache: (result) => !result.error && result.data.length > 0 });
 }
 
 export async function getStoreBySlug(slug: string): Promise<ServiceResult<Store | null>> {
@@ -199,7 +202,7 @@ export async function getStoreBySlug(slug: string): Promise<ServiceResult<Store 
     }
 
     return { data: null, error: "Store not found" };
-  });
+  }, { shouldCache: (result) => !result.error && result.data !== null });
 }
 
 export async function getStoreById(id: string): Promise<ServiceResult<Store | null>> {
@@ -218,5 +221,5 @@ export async function getStoreById(id: string): Promise<ServiceResult<Store | nu
 
     if (error) return { data: null, error: error.message };
     return { data: data ? mapStore(data) : null, error: null };
-  });
+  }, { shouldCache: (result) => !result.error && result.data !== null });
 }
