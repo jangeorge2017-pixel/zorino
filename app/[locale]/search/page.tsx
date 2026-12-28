@@ -4,6 +4,7 @@ import { generateMetadata as buildSeoMetadata } from "@/lib/seo/metadata";
 import { SEARCH_ENGINE_DEFAULTS } from "@/lib/search/types";
 import { getServerIntlPreferences } from "@/lib/international/preferences";
 
+export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 type SearchPageProps = {
