@@ -27,6 +27,19 @@ export async function generateMetadata({
   });
 }
 
+const SEARCH_PAGE_TIMEOUT_MS = 4000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      console.error(`[search-page] timeout after ${ms}ms:`, label);
+      resolve(fallback);
+    }, ms);
+  });
+  return Promise.race([promise.finally(() => { if (timer) clearTimeout(timer); }), timeout]);
+}
+
 export default async function SearchPage({ params, searchParams }: SearchPageProps) {
   const { q = "", sort: sortRaw = "" } = await searchParams;
   const { locale } = await params;
@@ -34,26 +47,29 @@ export default async function SearchPage({ params, searchParams }: SearchPagePro
   const sort = sortRaw === "price" || sortRaw === "price_low" ? "price" : "relevance";
   // Resolve the visitor's ACTIVE currency (cookie > geo header > locale default)
   // so the strict device floor and the display seam both speak the visitor's
-  // currency — US$150 vs EGP≈7500 floors, and rendered prices, never raw EGP
+  // currency — US$150 vs EGP 7500 floors, and rendered prices, never raw EGP
   // digits judged against a USD baseline.
   const { currencyCode } = await getServerIntlPreferences(locale === "ar" ? "ar" : "en");
-  let firstPage: Awaited<ReturnType<typeof getSearchResultsPage>> = {
+  const emptyPage: Awaited<ReturnType<typeof getSearchResultsPage>> = {
     items: [],
     total: 0,
     offset: 0,
     limit: SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
     hasMore: false,
   };
+
+  let firstPage = emptyPage;
   try {
-    firstPage = await getSearchResultsPage(
-      trimmed,
-      0,
-      SEARCH_ENGINE_DEFAULTS.PAGE_SIZE,
-      sort,
-      currencyCode,
+    firstPage = await withTimeout(
+      getSearchResultsPage(trimmed, 0, SEARCH_ENGINE_DEFAULTS.PAGE_SIZE, sort, currencyCode),
+      SEARCH_PAGE_TIMEOUT_MS,
+      emptyPage,
+      "getSearchResultsPage",
     );
   } catch (error) {
-    console.error("[search-page] failed to load results:", error);
+    const e = error as { message?: string; digest?: string; stack?: string };
+    console.error("[search-page] failed to load results:", { message: e?.message, digest: e?.digest, stack: e?.stack });
+    firstPage = emptyPage;
   }
 
   let filters: Awaited<ReturnType<typeof getSearchFilters>> = {
@@ -61,9 +77,15 @@ export default async function SearchPage({ params, searchParams }: SearchPagePro
     stores: [],
   };
   try {
-    filters = await getSearchFilters(firstPage.items);
+    filters = await withTimeout(
+      getSearchFilters(firstPage.items),
+      1000,
+      { categories: [], stores: [] },
+      "getSearchFilters",
+    );
   } catch (error) {
-    console.error("[search-page] failed to derive filters:", error);
+    const e = error as { message?: string; digest?: string; stack?: string };
+    console.error("[search-page] failed to derive filters:", { message: e?.message, digest: e?.digest, stack: e?.stack });
   }
 
   return (
