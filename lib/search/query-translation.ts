@@ -88,26 +88,41 @@ function selectPrimarySearchPhrase(
   arabicFallback: string,
 ): string {
   if (!ARABIC_SCRIPT_RE.test(translatedQuery)) return translatedQuery;
-  // Latin tokens the shopper actually typed (mixed queries keep them verbatim).
+  // Latin tokens the shopper actually typed (mixed queries keep them verbatim:
+  // brand names, series, model numbers like "Infinix Note 30", "S24 Ultra").
   const latinFromSource = sourceQuery
     .split(/\s+/)
-    .filter((token) => token && !ARABIC_SCRIPT_RE.test(token));
+    .filter((token) => token && !ARABIC_SCRIPT_RE.test(token))
+    .map((token) => token.replace(/[^\p{L}\p{N}+._-]/gu, ""))
+    .filter(Boolean);
   const englishTerms = expansionEnglish.filter(
     (term) => term && !ARABIC_SCRIPT_RE.test(term),
   );
-  // A multi-word dictionary expansion is the real product phrase ("washing
-  // machine"); single-word synonyms ("washer") would otherwise force an
-  // all-tokens AND filter that almost no title satisfies.
-  const multiWordPhrase = [...englishTerms]
+  const multiWordPhrases = [...englishTerms]
     .filter((term) => term.trim().split(/\s+/).length > 1)
     .sort(
       (a, b) =>
         b.split(/\s+/).length - a.split(/\s+/).length || b.length - a.length,
-    )[0];
-  // Otherwise (device words like "pro", "max", "iphone") keep every expansion.
-  const selectedEnglish = multiWordPhrase ? [multiWordPhrase] : englishTerms;
+    );
+  const singleWordTerms = englishTerms.filter((term) => term.trim().split(/\s+/).length === 1);
+
+  // Prefer one concrete multi-word product phrase (e.g. "screen protector",
+  // "washing machine"). If only single-word synonyms exist (case/cover/pouch),
+  // keep ONE representative to avoid over-constraining AND matching.
+  const selectedEnglish = multiWordPhrases.length > 0
+    ? [multiWordPhrases[0]]
+    : singleWordTerms.slice(0, 1);
+
+  // Preserve Latin model/brand tokens from the original mixed query, then the
+  // translated concept. This makes "???? Infinix Note 30" search as
+  // "Infinix Note 30 case/cover" (or screen protector, etc.).
   const clean = uniqueTerms([...latinFromSource, ...selectedEnglish]).join(" ");
-  return clean || arabicFallback || translatedQuery;
+  if (clean) return clean;
+  // Fallback: strip Arabic script from translatedQuery but keep latin/digits.
+  const latinFromTranslated = translatedQuery
+    .split(/\s+/)
+    .filter((token) => token && !ARABIC_SCRIPT_RE.test(token));
+  return uniqueTerms([...latinFromSource, ...latinFromTranslated]).join(" ") || arabicFallback || translatedQuery;
 }
 
 function transliterateFrancoArab(text: string): string {

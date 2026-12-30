@@ -296,6 +296,14 @@ function strictTitleTierForGroups(
   return tierTwoGroups.some((group) => groupMatchesTitle(group, title)) ? 2 : 0;
 }
 
+function isNumericModelGroup(group: StrictTokenGroup): boolean {
+  return normalizedGroupVariants(group).some((v) => /^\d{1,4}$/.test(v));
+}
+
+function isLatinTokenGroup(group: StrictTokenGroup): boolean {
+  return normalizedGroupVariants(group).some((v) => /[a-z]/i.test(v));
+}
+
 function strictCandidateFilterForGroups(
   groups: readonly StrictTokenGroup[],
 ): string {
@@ -327,6 +335,55 @@ function strictCandidateFilterForGroups(
   const brandFilter = brandValues.length > 0 ? buildValuesOrFilter(brandValues) : "";
   const tierTwo = brandFilter ? `and(${brandFilter},${nounFilter})` : nounFilter;
   return `${strict},${tierTwo}`;
+}
+
+/**
+ * Progressive relaxation for strict no-hit cases (mixed Arabic/English,
+ * accessory+model, brand+series). Never returns unrelated random products:
+ * each step keeps a concrete anchor (brand/model/latin identity tokens).
+ */
+function relaxedCandidateFiltersForGroups(
+  groups: readonly StrictTokenGroup[],
+): string[] {
+  if (groups.length === 0) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (f: string) => { const v=f.trim(); if(v && !seen.has(v)){ seen.add(v); out.push(v);} };
+
+  push(strictCandidateFilterForGroups(groups));
+
+  const brandGroups = groups.filter(isBrandGroup);
+  const latinGroups = groups.filter((g) => !isBrandGroup(g) && isLatinTokenGroup(g));
+  const numberGroups = groups.filter(isNumericModelGroup);
+  const nounGroups = groups.filter((g) => !isBrandGroup(g) && groupHasNoun(g) && !isNumericModelGroup(g));
+
+  // Brand/series/model anchor + accessory/product noun (e.g. "???? Infinix Note 30")
+  const anchor = [...brandGroups, ...latinGroups].length > 0 ? [...brandGroups, ...latinGroups] : latinGroups;
+  const primaryNoun = nounGroups[0];
+  if (anchor.length > 0 && primaryNoun) {
+    const anchorClauses = anchor.map((g) => buildGroupOrFilter(g));
+    push(`and(${[...anchorClauses, buildGroupOrFilter(primaryNoun)].join(",")})`);
+  }
+
+  // Brand + model number (keeps exact model when nouns vary)
+  if (anchor.length > 0 && numberGroups.length > 0) {
+    push(`and(${[...anchor.map((g)=>buildGroupOrFilter(g)), ...numberGroups.map((g)=>buildGroupOrFilter(g))].join(",")})`);
+  }
+
+  // Brand + any latin identity token (series/name) for mixed queries
+  if (brandGroups.length > 0 && latinGroups.length > 0) {
+    push(`and(${[...brandGroups.map((g)=>buildGroupOrFilter(g)), ...latinGroups.map((g)=>buildGroupOrFilter(g))].join(",")})`);
+  }
+
+  // Last resort: all latin/number identity tokens together (no brand family known, e.g. Infinix)
+  const identity = [...latinGroups, ...numberGroups];
+  if (identity.length >= 2) {
+    push(`and(${identity.map((g)=>buildGroupOrFilter(g)).join(",")})`);
+  } else if (identity.length === 1 && nounGroups.length > 0) {
+    push(`and(${buildGroupOrFilter(identity[0])},${buildGroupOrFilter(nounGroups[0])})`);
+  }
+
+  return out;
 }
 
 function storeKeyForResult(item: SearchResultItem): string {
@@ -1745,41 +1802,39 @@ async function loadSearchResultsFromDatabase(
     : createSupabaseAnonClient();
   if (!supabase) return [];
 
-  // Canonical-token OR matching: "nike shoes" â†’ product_name ~* '\m(nike)\M' OR
-  // '\m(shoes)\M' over NORMALIZED tokens â€” noise-stripped ("new", "original",
-  // "free shipping", "Ù„Ù„Ø¨ÙŠØ¹"), Arabic-orthography-folded ("Ø¢ÙŠÙÙˆÙ†" â†’ Ø§ÙŠÙÙˆÙ† â†’
-  // matches Ø¢ÙŠÙÙˆÙ†/Ø£ÙŠÙÙˆÙ†/Ø¥ÙŠÙÙˆÙ† rows), English plural-expanded ("case" â†’ cases).
-  // Word-boundary regex (not ILIKE '%w%') stops short tokens from matching
-  // inside unrelated words ("pro" âŠ‚ "waterproof"/"professional"; "15" âŠ‚
-  // "x15-box"), which previously flooded the pool with irrelevant rows.
-  // Word overlap scoring happens post-query.
-  // When useFuzzyMatch is true (for Arabic-translated queries), use ILIKE
-  // substring matching for maximum recall.
+  // Canonical-token matching: normalized, noise-stripped, Arabic-folded,
+  // plural/variant-expanded tokens. Strict AND first for precision; when that
+  // returns 0, progressively relax (brand+series+accessory, then brand/model)
+  // before returning no products found. Never returns unrelated random products.
   const strictIntent = analyzeStrictIntent(query, originalQuery);
   const groups = strictTitleTokenGroups(query, originalQuery);
-  const orFilter = strictCandidateFilterForGroups(groups);
   const categoryIds = await categoryProductIdOrFilter(supabase, [query, originalQuery], limit);
-  const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
+  const candidateFilters = relaxedCandidateFiltersForGroups(groups);
+  if (candidateFilters.length === 0 && !categoryIds) return [];
 
-  if (!combinedOrFilter) return [];
+  let rows: LowestPriceRow[] = [];
+  for (const orFilter of (candidateFilters.length > 0 ? candidateFilters : [""])) {
+    const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
+    if (!combinedOrFilter) continue;
+    const candidateRows = await loadSearchCandidatePool(
+      supabase,
+      combinedOrFilter,
+      queryTargetsHandsetModel(groups),
+    );
+    if (candidateRows.length === 0) continue;
 
-  const candidateRows = await loadSearchCandidatePool(
-    supabase,
-    combinedOrFilter,
-    queryTargetsHandsetModel(groups),
-  );
-  if (candidateRows.length === 0) return [];
-
-  const seenProductIds = new Set<string>();
-  const usableRows = candidateRows.filter((row) => {
-    if (!row.product_name || !row.image_url) return false;
-    if (!isUsableRemoteProductImageUrl(row.image_url)) return false;
-    if (!hasUsableRowDestination(row)) return false;
-    if (seenProductIds.has(row.product_id)) return false;
-    seenProductIds.add(row.product_id);
-    return passesStrictTitle(row.product_name, strictIntent);
-  });
-  const rows = selectStrictTierRows(usableRows, groups);
+    const seenProductIds = new Set<string>();
+    const usableRows = candidateRows.filter((row) => {
+      if (!row.product_name || !row.image_url) return false;
+      if (!isUsableRemoteProductImageUrl(row.image_url)) return false;
+      if (!hasUsableRowDestination(row)) return false;
+      if (seenProductIds.has(row.product_id)) return false;
+      seenProductIds.add(row.product_id);
+      return passesStrictTitle(row.product_name, strictIntent);
+    });
+    rows = selectStrictTierRows(usableRows, groups);
+    if (rows.length > 0) break;
+  }
   if (rows.length === 0) return [];
 
   const productIds = rows.map((r) => r.product_id);
