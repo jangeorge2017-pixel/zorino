@@ -25,6 +25,7 @@
  */
 
 import { getArabicSearchExpansionSync } from "@/lib/search/arabic-search-dictionary";
+import { cleanSearchableText } from "@/lib/search/text-normalization";
 import {
   expandQueryToken,
   tokenize,
@@ -131,14 +132,30 @@ export function queryTokenGroups(query: string): Array<{ token: string; variants
   });
 
   const expansion = getArabicSearchExpansionSync(query);
-  for (const term of [...expansion.english, ...expansion.arabic]) {
+  // Fold dictionary/phrase expansions into existing token groups as OR variants.
+  // Never append as separate AND groups (that would require every synonym).
+  const GENERIC_EXPANSION_TOKENS = new Set(["machine", "device", "product", "item", "accessory", "accessories"]);
+  for (const term of expansion.english) {
+    const termTokens = tokenize(term);
+    if (termTokens.length === 0) continue;
+    const target = groups.find((g) => termTokens.includes(g.token) || g.variants.some((v) => termTokens.includes(v)));
+    const pushTo = target ?? (groups.length > 0 ? groups[0] : null);
+    if (!pushTo) continue;
+    if (termTokens.length > 1) pushTo.variants.push(cleanSearchableText(term));
+    for (const tk of termTokens) {
+      if (GENERIC_EXPANSION_TOKENS.has(tk)) continue;
+      if (!pushTo.variants.includes(tk)) pushTo.variants.push(tk);
+    }
+  }
+  for (const term of expansion.arabic) {
     for (const token of tokenize(term)) {
-      if (groups.some((group) => group.token === token)) continue;
-      groups.push({ token, variants: expandQueryToken(token) });
+      const target = groups.find((g) => g.token === token || g.variants.includes(token));
+      if (target) continue;
+      if (groups.length > 0) groups[0].variants.push(token);
     }
   }
 
-  return groups;
+  return groups.map((g) => ({ token: g.token, variants: [...new Set(g.variants)].slice(0, STRICT_GROUP_VARIANT_LIMIT) }));
 }
 
 export type StrictTokenGroup = {

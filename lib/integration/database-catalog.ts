@@ -297,11 +297,12 @@ function strictTitleTierForGroups(
 }
 
 function isNumericModelGroup(group: StrictTokenGroup): boolean {
-  return normalizedGroupVariants(group).some((v) => /^\d{1,4}$/.test(v));
+  // Use primary token only; alias variants (e.g. case->cover) can add noise.
+  return /^\d{1,4}$/.test(cleanSearchableText(group.token));
 }
 
 function isLatinTokenGroup(group: StrictTokenGroup): boolean {
-  return normalizedGroupVariants(group).some((v) => /[a-z]/i.test(v));
+  return /[a-z]/i.test(cleanSearchableText(group.token));
 }
 
 function strictCandidateFilterForGroups(
