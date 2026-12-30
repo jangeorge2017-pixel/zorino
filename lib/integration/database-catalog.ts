@@ -258,13 +258,21 @@ function queryTargetsHandsetModel(groups: readonly StrictTokenGroup[]): boolean 
   );
 }
 
+function groupsForTitleMatching(groups: readonly StrictTokenGroup[]): readonly StrictTokenGroup[] {
+  const latin = groups.filter((g) => !/[\u0600-\u06FF]/.test(g.token));
+  // If we have latin/model tokens, they are the DB-title truth; Arabic-only
+  // groups are kept as optional recall but must not zero out English matches.
+  return latin.length > 0 ? latin : groups;
+}
+
 function strictTitleTierForGroups(
   title: string,
   groups: readonly StrictTokenGroup[],
 ): 1 | 2 | 0 {
-  if (groups.length === 0) return 0;
+  const effective = groupsForTitleMatching(groups);
+  if (effective.length === 0) return 0;
 
-  const queryFamilies = brandFamiliesForGroups(groups);
+  const queryFamilies = brandFamiliesForGroups(effective);
   const titleFamilies = brandFamiliesForTitle(title);
   for (const family of titleFamilies) {
     if (queryFamilies.size > 0 && !queryFamilies.has(family)) return 0;
@@ -272,18 +280,18 @@ function strictTitleTierForGroups(
 
   // Exact-generation guard: when the query names a model number ("iPhone 15"),
   // a title from the same family that only names a DIFFERENT number ("iPhone 17
-  // Pro Max") is a wrong product, not a weaker match — never let it satisfy a
+  // Pro Max") is a wrong product, not a weaker match �?" never let it satisfy a
   // tier-2 noun group.
-  if (queryPinsExplicitModel(groups)) {
-    const queryNumbers = groups.flatMap((group) => groupModelNumbers(group));
+  if (queryPinsExplicitModel(effective)) {
+    const queryNumbers = effective.flatMap((group) => groupModelNumbers(group));
     const titleNumbers = titleModelNumbers(title);
     if (!queryNumbers.some((value) => titleNumbers.has(value))) return 0;
   }
 
-  const matches = groups.map((group) => groupMatchesTitle(group, title));
+  const matches = effective.map((group) => groupMatchesTitle(group, title));
   if (matches.every(Boolean)) return 1;
 
-  const nonBrandGroups = groups.filter((group) => !isBrandGroup(group));
+  const nonBrandGroups = effective.filter((group) => !isBrandGroup(group));
   const nounGroups = nonBrandGroups.filter((group) => groupHasNoun(group));
   const tierTwoGroups = nounGroups.length > 0 ? nounGroups : nonBrandGroups;
   if (tierTwoGroups.length === 0) return 0;
@@ -309,7 +317,12 @@ function strictCandidateFilterForGroups(
   groups: readonly StrictTokenGroup[],
 ): string {
   if (groups.length === 0) return "";
-  const strictClauses = groups.map((group) => buildGroupOrFilter(group));
+  // DB product_name is predominantly English/Latin; Arabic-script tokens from
+  // the original query should not be mandatory when Latin/model tokens exist
+  // (translation supplies them). Keep Arabic-only groups when no Latin anchor.
+  const latinGroups = latinOrModelGroups(groups).filter((g) => g.token.length >= 2);
+  const requiredGroups = latinGroups.length > 0 ? latinGroups : groups;
+  const strictClauses = requiredGroups.map((group) => buildGroupOrFilter(group));
   const strict = strictClauses.length === 1
     ? strictClauses[0]!
     : `and(${strictClauses.join(",")})`;
@@ -318,9 +331,9 @@ function strictCandidateFilterForGroups(
   // tier-2 noun OR exists for fuzzy recall, but here it would pull in OTHER
   // generations ("iPhone 17 Pro Max" for "iPhone 15 Pro Max") and burn the
   // bounded candidate window, so the exact ALL-groups clause is the pool.
-  if (queryPinsExplicitModel(groups)) return strict;
+  if (queryPinsExplicitModel(requiredGroups)) return strict;
 
-  const nonBrandGroups = groups.filter((group) => !isBrandGroup(group));
+  const nonBrandGroups = requiredGroups.filter((group) => !isBrandGroup(group));
   const nounGroups = nonBrandGroups.filter((group) => groupHasNoun(group));
   const tierTwoGroups = nounGroups.length > 0 ? nounGroups : nonBrandGroups;
   if (tierTwoGroups.length === 0) return strict;
@@ -329,13 +342,21 @@ function strictCandidateFilterForGroups(
   const nounFilter = tierTwoGroups.length === 1
     ? tierTwoClauses
     : `or(${tierTwoClauses})`;
-  const queryFamilies = brandFamiliesForGroups(groups);
+  const queryFamilies = brandFamiliesForGroups(requiredGroups);
   const brandValues = BRAND_FAMILIES.filter((rule) =>
     queryFamilies.has(rule.family),
   ).flatMap((rule) => [...rule.tokens]);
   const brandFilter = brandValues.length > 0 ? buildValuesOrFilter(brandValues) : "";
   const tierTwo = brandFilter ? `and(${brandFilter},${nounFilter})` : nounFilter;
   return `${strict},${tierTwo}`;
+}
+
+function hasArabicScriptToken(groups: readonly StrictTokenGroup[]): boolean {
+  return groups.some((g) => /[\u0600-\u06FF]/.test(g.token) || g.variants.some((v) => /[\u0600-\u06FF]/.test(v)));
+}
+
+function latinOrModelGroups(groups: readonly StrictTokenGroup[]): StrictTokenGroup[] {
+  return groups.filter((g) => !/[\u0600-\u06FF]/.test(g.token) && !g.variants.some((v) => /[\u0600-\u06FF]/.test(v)));
 }
 
 /**
@@ -358,7 +379,7 @@ function relaxedCandidateFiltersForGroups(
   const numberGroups = groups.filter(isNumericModelGroup);
   const nounGroups = groups.filter((g) => !isBrandGroup(g) && groupHasNoun(g) && !isNumericModelGroup(g));
 
-  // Brand/series/model anchor + accessory/product noun (e.g. "???? Infinix Note 30")
+  // Brand/series/model anchor + accessory/product noun (e.g. "جراب Infinix Note 30")
   const anchor = [...brandGroups, ...latinGroups].length > 0 ? [...brandGroups, ...latinGroups] : latinGroups;
   const primaryNoun = nounGroups[0];
   if (anchor.length > 0 && primaryNoun) {
@@ -382,6 +403,27 @@ function relaxedCandidateFiltersForGroups(
     push(`and(${identity.map((g)=>buildGroupOrFilter(g)).join(",")})`);
   } else if (identity.length === 1 && nounGroups.length > 0) {
     push(`and(${buildGroupOrFilter(identity[0])},${buildGroupOrFilter(nounGroups[0])})`);
+  }
+
+  // Arabic-script terms may not exist in DB titles (we store EN titles mostly).
+  // When strict/relaxed filters included an Arabic token and returned 0, retry
+  // with latin/model tokens only (translation adds them in the merged group set).
+  if (hasArabicScriptToken(groups)) {
+    const latinOnly = latinOrModelGroups(groups).filter((g) => g.token.length >= 2);
+    if (latinOnly.length > 0) {
+      push(strictCandidateFilterForGroups(latinOnly));
+      const latinAnchor = latinOnly.filter((g) => isBrandGroup(g) || isLatinTokenGroup(g) || isNumericModelGroup(g));
+      const latinNouns = latinOnly.filter((g) => groupHasNoun(g) && !isNumericModelGroup(g));
+      if (latinAnchor.length > 0 && latinNouns.length > 0) {
+        push(`and(${[...latinAnchor.map(buildGroupOrFilter), buildGroupOrFilter(latinNouns[0])].join(",")})`);
+      }
+      if (latinOnly.length >= 2) push(`and(${latinOnly.map(buildGroupOrFilter).join(",")})`);
+      else push(buildGroupOrFilter(latinOnly[0]));
+    }
+    // Also try the original Arabic token(s) alone - safe because token is specific.
+    const arabicGroups = groups.filter((g) => /[\u0600-\u06FF]/.test(g.token));
+    for (const ag of arabicGroups) push(buildGroupOrFilter(ag));
+    if (arabicGroups.length > 1) push(`and(${arabicGroups.map(buildGroupOrFilter).join(",")})`);
   }
 
   return out;
@@ -1511,37 +1553,40 @@ export async function getSyncedStoreResultsFromDatabase(
     if (!supabase) return [];
 
     const groups = strictTitleTokenGroups(query, originalQuery);
-    const orFilter = strictCandidateFilterForGroups(groups);
+    const filters = relaxedCandidateFiltersForGroups(groups);
     const categoryIds = await categoryProductIdOrFilter(supabase, [query, originalQuery], limit);
-    const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
-    if (!combinedOrFilter) return [];
     const strictIntent = analyzeStrictIntent(query, originalQuery);
 
-    const { data, error } = await withHttpsImageFilter(
-      db(supabase)
-        .from("lowest_prices_today")
-        .select(
-          "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
-        )
-        .in("provider", [...providers])
-        .or(combinedOrFilter)
-        .in("country_code", [...CATALOG_COUNTRIES])
-        .not("image_url", "is", null)
-        .neq("image_url", ""),
-    ).limit(Math.max(1, Math.min(limit, 60)));
+    for (const orFilter of (filters.length > 0 ? filters : [""])) {
+      const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
+      if (!combinedOrFilter) continue;
+      const { data, error } = await withHttpsImageFilter(
+        db(supabase)
+          .from("lowest_prices_today")
+          .select(
+            "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency",
+          )
+          .in("provider", [...providers])
+          .or(combinedOrFilter)
+          .in("country_code", [...CATALOG_COUNTRIES])
+          .not("image_url", "is", null)
+          .neq("image_url", ""),
+      ).limit(Math.max(1, Math.min(limit, 60)));
 
-    if (error || !data?.length) return [];
+      if (error || !data?.length) continue;
 
-    const usableRows = (data as LowestPriceRow[]).filter(
-      (row) =>
-        row.product_name &&
-        row.image_url &&
-        isUsableRemoteProductImageUrl(row.image_url) &&
-        hasUsableRowDestination(row) &&
-        passesStrictTitle(row.product_name, strictIntent),
-    );
-    const rows = selectStrictTierRows(usableRows, groups);
-    return rows.map((row) => rowToSearchResultItem(row)).slice(0, limit);
+      const usableRows = (data as LowestPriceRow[]).filter(
+        (row) =>
+          row.product_name &&
+          row.image_url &&
+          isUsableRemoteProductImageUrl(row.image_url) &&
+          hasUsableRowDestination(row) &&
+          passesStrictTitle(row.product_name, strictIntent),
+      );
+      const rows = selectStrictTierRows(usableRows, groups);
+      if (rows.length > 0) return rows.map((row) => rowToSearchResultItem(row)).slice(0, limit);
+    }
+    return [];
   };
 
   return new Promise<SearchResultItem[]>((resolve) => {
@@ -1648,45 +1693,50 @@ export async function getPerStoreSearchSlicesFromDatabase(
     if (!supabase) return new Map();
 
     const groups = strictTitleTokenGroups(query, originalQuery);
-    const orFilter = strictCandidateFilterForGroups(groups);
+    const filters = relaxedCandidateFiltersForGroups(groups);
     const categoryIds = await categoryProductIdOrFilter(supabase, [query, originalQuery], safeLimit);
-    const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
-    if (!combinedOrFilter) return new Map();
     const strictIntent = analyzeStrictIntent(query, originalQuery);
 
     const entries = await Promise.all(
       cleanProviders.map(async (provider): Promise<[string, SearchResultItem[]]> => {
         const providerVariants = PER_STORE_PROVIDER_VARIANTS[provider] ?? [provider];
         try {
-          const { data, error } = await withHttpsImageFilter(
-            db(supabase)
-              .from("lowest_prices_today")
-              .select(SEARCH_STORE_ROW_COLUMNS)
-              .in("provider", [...providerVariants])
-              .or(combinedOrFilter)
-              .in("country_code", [...CATALOG_COUNTRIES])
-              .in("currency", [...CATALOG_CURRENCIES])
-              .not("image_url", "is", null)
-              .neq("image_url", ""),
-          )
-            .order("discount_percent", { ascending: false })
-            .order("lowest_price", { ascending: true })
-            .order("id", { ascending: true })
-            .limit(safeLimit * 8);
+          for (const orFilter of (filters.length > 0 ? filters : [""])) {
+            const combinedOrFilter = appendOrFilter(orFilter, categoryIds);
+            if (!combinedOrFilter) continue;
+            const { data, error } = await withHttpsImageFilter(
+              db(supabase)
+                .from("lowest_prices_today")
+                .select(SEARCH_STORE_ROW_COLUMNS)
+                .in("provider", [...providerVariants])
+                .or(combinedOrFilter)
+                .in("country_code", [...CATALOG_COUNTRIES])
+                .in("currency", [...CATALOG_CURRENCIES])
+                .not("image_url", "is", null)
+                .neq("image_url", ""),
+            )
+              .order("discount_percent", { ascending: false })
+              .order("lowest_price", { ascending: true })
+              .order("id", { ascending: true })
+              .limit(safeLimit * 8);
 
-          if (error || !data?.length) return [provider, []] as const;
+            if (error || !data?.length) continue;
 
-          const seenProductIds = new Set<string>();
-          const usableRows = (data as LowestPriceRow[]).filter((row) => {
-            if (!row.product_name || !row.image_url) return false;
-            if (!isUsableRemoteProductImageUrl(row.image_url)) return false;
-            if (!hasUsableRowDestination(row)) return false;
-            if (seenProductIds.has(row.product_id)) return false;
-            seenProductIds.add(row.product_id);
-            return passesStrictTitle(row.product_name, strictIntent);
-          });
-          const rows = selectStrictTierRows(usableRows, groups).slice(0, safeLimit);
-          return [provider, rows.map((row) => rowToSearchResultItem(row))] as const;
+            const seenProductIds = new Set<string>();
+            const usableRows = (data as LowestPriceRow[]).filter((row) => {
+              if (!row.product_name || !row.image_url) return false;
+              if (!isUsableRemoteProductImageUrl(row.image_url)) return false;
+              if (!hasUsableRowDestination(row)) return false;
+              if (seenProductIds.has(row.product_id)) return false;
+              seenProductIds.add(row.product_id);
+              return passesStrictTitle(row.product_name, strictIntent);
+            });
+            const rows = selectStrictTierRows(usableRows, groups).slice(0, safeLimit);
+            if (rows.length > 0) {
+              return [provider, rows.map((row) => rowToSearchResultItem(row))] as const;
+            }
+          }
+          return [provider, []] as const;
         } catch {
           return [provider, []] as const;
         }

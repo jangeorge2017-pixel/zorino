@@ -44,8 +44,6 @@ export function normalizeArabicText(text: string): string {
     .replace(/[\u0623\u0625\u0622]/g, "\u0627")
     .replace(/\u0649|\u06CC|\u06CE/g, "\u064A")
     .replace(/\u0629/g, "\u0647")
-    .replace(/\u0624/g, "\u0648")
-    .replace(/\u0626/g, "\u064A")
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
 }
