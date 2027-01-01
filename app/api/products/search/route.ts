@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { searchProductsSurface } from "@/lib/canonical/consumption/search";
 import { translateSearchQuery } from "@/lib/search/query-translation";
-import { buildCombinedSearchOrFilter } from "@/lib/integration/word-match-filter";
+import { buildBrandLockOrFilter, buildCombinedSearchOrFilter } from "@/lib/integration/word-match-filter";
+import { getSearchCacheVersion } from "@/lib/search/cache-version";
+import {
+  analyzeBrandSeriesLock,
+  brandLockTitleRank,
+  passesBrandLockFilter,
+} from "@/lib/search/brand-lock";
 import { isUsableRemoteProductImageUrl } from "@/lib/images/product-image";
 import { createSupabaseAnonClient } from "@/lib/supabase/server";
 import type { ListingCondition } from "@/lib/search/types";
@@ -93,7 +99,8 @@ export async function GET(req: NextRequest) {
   const maxPriceParam = sanitizeFilterValue(url.searchParams.get("maxPrice") || "");
 
   const q = decodeURIComponent(rawQuery);
-  const cacheKey = [q.toLowerCase(), storeParam, minPriceParam, maxPriceParam].join("|");
+  const lock = analyzeBrandSeriesLock(q);
+  const cacheKey = [getSearchCacheVersion(), q.toLowerCase(), storeParam, minPriceParam, maxPriceParam].join("|");
   const cached = readProductSearchCache(cacheKey);
   if (cached) return productSearchJson(cached);
 
@@ -115,7 +122,7 @@ export async function GET(req: NextRequest) {
     // Fallback 1: if translated search empty and query was translated, try original query
     let hasData = Array.isArray(results) && results.length > 0;
     if (!hasData && wasTranslated && searchQuery !== q) {
-      const fallbackResults = await searchProductsSurface(q, MAX_SEARCH_LIMIT);
+      const fallbackResults = await searchProductsSurface(q, MAX_SEARCH_LIMIT, undefined, undefined, false, q);
       if (fallbackResults.length > 0) {
         results = fallbackResults;
         hasData = true;
@@ -126,13 +133,15 @@ export async function GET(req: NextRequest) {
     if (!hasData) {
       const supabase = createSupabaseAnonClient();
       if (supabase) {
-        const combinedFilter = buildCombinedSearchOrFilter(searchQuery, q);
+        const combinedFilter = lock.hasLock
+          ? buildBrandLockOrFilter(lock, "product_name")
+          : buildCombinedSearchOrFilter(searchQuery, q);
         let query = supabase
           .from("lowest_prices_today")
           .select(PRODUCT_SEARCH_SELECT)
           .not("image_url", "is", null)
           .neq("image_url", "")
-          .limit(MAX_SEARCH_LIMIT);
+          .limit(lock.hasLock ? MAX_SEARCH_LIMIT * 4 : MAX_SEARCH_LIMIT);
         if (combinedFilter) query = query.or(combinedFilter);
 
         // Apply sanitized filters if present
@@ -144,9 +153,23 @@ export async function GET(req: NextRequest) {
         const localResults = data as ProductRow[] | null;
 
         if (localResults && localResults.length > 0) {
-          results = localResults
-            .filter((row) => isUsableRemoteProductImageUrl(row.image_url))
-            .map(mapProductRow);
+          const rows = localResults.filter(
+            (row) =>
+              isUsableRemoteProductImageUrl(row.image_url) &&
+              (!lock.hasLock || passesBrandLockFilter(row.product_name, lock)),
+          );
+          const ordered = lock.hasLock
+            ? rows
+                .map((row, index) => ({ row, index }))
+                .sort((a, b) => {
+                  const diff =
+                    brandLockTitleRank(a.row.product_name, lock) -
+                    brandLockTitleRank(b.row.product_name, lock);
+                  return diff !== 0 ? diff : a.index - b.index;
+                })
+                .map(({ row }) => row)
+            : rows;
+          results = ordered.slice(0, MAX_SEARCH_LIMIT).map(mapProductRow);
         }
       }
     }

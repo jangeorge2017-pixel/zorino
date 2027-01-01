@@ -1,3 +1,8 @@
+import {
+  analyzeBrandSeriesLock,
+  passesBrandLockFilter,
+} from "@/lib/search/brand-lock";
+
 /**
  * Marketplace-agnostic search relevance for device/product queries.
  * Used by AliExpress, eBay, and future provider integrations.
@@ -312,6 +317,8 @@ export const OFFICIAL_DEVICE_BRANDS = [
   "nokia",
   "nvidia",
   "geforce",
+  "infinix",
+  "tecno",
 ] as const;
 
 /** Category names that strongly suggest a primary device listing. */
@@ -1056,6 +1063,10 @@ export function filterStrictRelevantTitles<T>(
   queries: ReadonlyArray<string | undefined>,
   getTitle: (item: T) => string,
 ): T[] {
+  const lock = analyzeBrandSeriesLock(...queries);
+  if (lock.hasLock) {
+    return items.filter((item) => passesBrandLockFilter(getTitle(item), lock));
+  }
   const intent = analyzeStrictIntent(...queries);
   if (!intent) return [...items];
   return items.filter(
@@ -1537,7 +1548,7 @@ export function looksLikeDevice(title: string, category?: string): boolean {
 
   // Phones / tablets with storage
   if (/\b\d+\s*(gb|tb)\b/i.test(title)) {
-    if (/\b(iphone|ipad|galaxy|xiaomi|redmi|pixel|oneplus)\b/.test(hay)) return true;
+    if (/\b(iphone|ipad|galaxy|xiaomi|redmi|pixel|oneplus|infinix|tecno)\b/.test(hay)) return true;
     if (looksLikeMacBookLaptop(hay, category)) return true;
     if (categorySuggestsDevice(category) && !/\b(for\s+macbook|pour\s+macbook|mother|820-|logic\s*board)\b/.test(hay)) {
       return true;

@@ -1,5 +1,9 @@
 import { queryWantsAccessory } from "@/lib/search/relevance";
 import {
+  analyzeBrandSeriesLock,
+  brandLockTitleRank,
+} from "@/lib/search/brand-lock";
+import {
   compareByRelevanceThenQuality,
   isComparablyRelevant,
   rankRawListings,
@@ -374,7 +378,85 @@ export type ProductionAssemblyOptions = {
    * "price" → all sources merged and sorted lowest→highest by price.
    */
   sortBy?: SearchSortMode;
+  originalQuery?: string;
 };
+
+function assembleBrandLockedSearchResults(
+  allRaw: RawProviderListing[],
+  query: string,
+  limit: number,
+  options?: ProductionAssemblyOptions,
+): SearchResultItem[] {
+  const originalQuery = options?.originalQuery;
+  const lock = analyzeBrandSeriesLock(originalQuery, query);
+  const rankedByProvider = new Map<SearchProviderId, NormalizedSearchListing[]>();
+  for (const [providerId, raw] of groupRawByProvider(allRaw)) {
+    if (!raw.length) continue;
+    const ranked = rankRawListings(raw, query, { originalQuery });
+    if (ranked.length > 0) rankedByProvider.set(providerId, ranked);
+  }
+  if (rankedByProvider.size === 0) return [];
+
+  if (options?.sortBy === "price") {
+    const all: NormalizedSearchListing[] = [];
+    const seen = new Set<string>();
+    for (const list of rankedByProvider.values()) {
+      for (const item of list) {
+        const key = `${item.providerId}|${item.externalId}|${normalizeTitleKey(item.title)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        all.push(item);
+      }
+    }
+    all.sort((a, b) => {
+      if (a.price !== b.price) return a.price - b.price;
+      return compareByRelevanceThenQuality(a, b);
+    });
+    return all.slice(0, limit).map(listingToSearchResultItem);
+  }
+
+  const buckets = new Map<number, NormalizedSearchListing[]>();
+  for (const list of rankedByProvider.values()) {
+    for (const item of list) {
+      const rank = brandLockTitleRank(item.title, lock);
+      const bucket = buckets.get(rank) ?? [];
+      bucket.push(item);
+      buckets.set(rank, bucket);
+    }
+  }
+
+  const accepted: NormalizedSearchListing[] = [];
+  const seen = new Set<string>();
+  for (const rank of [...buckets.keys()].sort((a, b) => a - b)) {
+    if (accepted.length >= limit) break;
+    const byStore = new Map<string, NormalizedSearchListing[]>();
+    for (const item of buckets.get(rank) ?? []) {
+      const key = `${item.providerId}|${normalizeTitleKey(item.title)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const storeKey = item.providerId;
+      const queue = byStore.get(storeKey) ?? [];
+      queue.push(item);
+      byStore.set(storeKey, queue);
+    }
+    const queues = [...byStore.values()];
+    const pointers = new Array<number>(queues.length).fill(0);
+    let progressed = true;
+    while (progressed && accepted.length < limit) {
+      progressed = false;
+      for (let qi = 0; qi < queues.length && accepted.length < limit; qi++) {
+        const queue = queues[qi]!;
+        const pos = pointers[qi]!;
+        if (pos >= queue.length) continue;
+        pointers[qi] = pos + 1;
+        accepted.push(queue[pos]!);
+        progressed = true;
+      }
+    }
+  }
+
+  return accepted.slice(0, limit).map(listingToSearchResultItem);
+}
 
 /**
  * Production search assembly — marketplace-agnostic:
@@ -394,6 +476,10 @@ export function assembleProductionSearchResults(
   options?: ProductionAssemblyOptions,
 ): SearchResultItem[] {
   if (allRaw.length === 0 || limit <= 0) return [];
+
+  if (analyzeBrandSeriesLock(options?.originalQuery, query).hasLock) {
+    return assembleBrandLockedSearchResults(allRaw, query, limit, options);
+  }
 
   if (options?.sortBy === "price") {
     return assemblePriceSortedSearchResults(allRaw, query, limit);

@@ -4,6 +4,7 @@ import { SEARCH_ENGINE_DEFAULTS } from "@/lib/search/types";
 import { type CurrencyCode } from "@/lib/international/config";
 import { resolveCurrencyForRequest, detectCountryFromHeaders } from "@/lib/international/detect";
 import { cachedWebResponse } from "@/lib/utils/web-response-cache";
+import { getSearchCacheVersion } from "@/lib/search/cache-version";
 
 export const maxDuration = 60;
 
@@ -40,7 +41,7 @@ export async function GET(req: NextRequest) {
   const safeLimit = Number.isFinite(limit)
     ? Math.min(Math.max(1, limit), SEARCH_ENGINE_DEFAULTS.PAGE_SIZE)
     : SEARCH_ENGINE_DEFAULTS.PAGE_SIZE;
-  const cacheKey = `api-search-paged:${q.toLowerCase()}|${safeOffset}|${safeLimit}|${sort}|${currencyCode}`;
+  const cacheKey = `api-search-paged:${getSearchCacheVersion()}|${q.toLowerCase()}|${safeOffset}|${safeLimit}|${sort}|${currencyCode}`;
   const page = await cachedWebResponse(cacheKey, () =>
     getSearchResultsPage(q, safeOffset, safeLimit, sort, currencyCode),
   );

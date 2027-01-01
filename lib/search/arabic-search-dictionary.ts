@@ -158,6 +158,29 @@ const DICTIONARY_SOURCE: Readonly<Record<string, readonly string[]>> = {
   "\u0645\u0627\u0648\u0633": ["mouse"],
   "\u0643\u064A\u0628\u0648\u0631\u062F": ["keyboard"],
   "\u0644\u0648\u062D\u0629 \u0645\u0641\u0627\u062A\u064A\u062D": ["keyboard"],
+  "انفنكس": ["infinix"],
+  "إنفنكس": ["infinix"],
+  "انفنيكس": ["infinix"],
+  "انفينكس": ["infinix"],
+  "هوت": ["hot"],
+  "سمارت": ["smart"],
+  "بوكو": ["poco"],
+  "اونر": ["honor"],
+  "أونر": ["honor"],
+  "هونر": ["honor"],
+  "تكنو": ["tecno"],
+  "تيكنو": ["tecno"],
+  "نوكيا": ["nokia"],
+  "موتورولا": ["motorola"],
+  "ونبلس": ["oneplus"],
+  "شارب": ["sharp"],
+  "بلاك شارك": ["black shark"],
+  "بلاك شارب": ["black shark"],
+  "تورنيدو": ["tornado"],
+  "فريش": ["fresh"],
+  "بيكو": ["beko"],
+  "الجي": ["lg"],
+  "ال جي": ["lg"],
 };
 
 const DICTIONARY = new Map<string, string[]>();
@@ -168,6 +191,166 @@ for (const [key, values] of Object.entries(DICTIONARY_SOURCE)) {
   DICTIONARY.set(normalizedKey, [
     ...new Set([...(DICTIONARY.get(normalizedKey) ?? []), ...normalizedValues]),
   ]);
+}
+
+const ENGLISH_TO_ARABIC_KEYS = new Map<string, Set<string>>();
+for (const [rawKey, values] of Object.entries(DICTIONARY_SOURCE)) {
+  const normalizedArabicKey = normalizeArabicSearch(rawKey);
+  for (const value of values) {
+    const normalizedEnglish = normalizeArabicSearch(value);
+    if (!normalizedEnglish) continue;
+    const set = ENGLISH_TO_ARABIC_KEYS.get(normalizedEnglish) ?? new Set<string>();
+    set.add(rawKey);
+    if (normalizedArabicKey) set.add(normalizedArabicKey);
+    ENGLISH_TO_ARABIC_KEYS.set(normalizedEnglish, set);
+  }
+}
+
+export function arabicTokenEnglishValues(token: string): string[] {
+  const key = normalizeArabicSearch(token);
+  return key ? [...(DICTIONARY.get(key) ?? [])] : [];
+}
+
+export function englishTokenArabicAliases(token: string): string[] {
+  const key = normalizeArabicSearch(token).toLowerCase();
+  return key ? [...(ENGLISH_TO_ARABIC_KEYS.get(key) ?? [])] : [];
+}
+
+const PHONETIC_ARABIC_CHARS: Readonly<Record<string, string>> = {
+  "ا": "a",
+  "ب": "b",
+  "ت": "t",
+  "ث": "th",
+  "ج": "j",
+  "ح": "h",
+  "خ": "kh",
+  "د": "d",
+  "ذ": "dh",
+  "ر": "r",
+  "ز": "z",
+  "س": "s",
+  "ش": "sh",
+  "ص": "s",
+  "ض": "d",
+  "ط": "t",
+  "ظ": "z",
+  "ع": "a",
+  "غ": "gh",
+  "ف": "f",
+  "ق": "q",
+  "ك": "k",
+  "ل": "l",
+  "م": "m",
+  "ن": "n",
+  "ه": "h",
+};
+
+/** Local, network-free phonetic transliteration for an unknown Arabic word. */
+export function transliterateArabicWord(word: string): string {
+  const cleaned = normalizeArabicSearch(word)
+    .replace(/[ءؤئ]/g, "")
+    .split(/\s+/)[0] ?? "";
+  if (!cleaned) return "";
+  let core = cleaned;
+  if (core.startsWith("ال") && core.length > 4) core = core.slice(2);
+
+  let out = "";
+  for (let i = 0; i < core.length; i++) {
+    const ch = core[i];
+    if (ch === "و") {
+      if (core[i + 1] === "و") {
+        i++;
+        out += "u";
+      } else {
+        const prev = i > 0 ? core[i - 1] : "";
+        const prevIsConsonant = Boolean(prev) && prev !== "ا" && prev !== "و" && prev !== "ي";
+        out += prevIsConsonant || i === core.length - 1 ? "u" : "w";
+      }
+      continue;
+    }
+    if (ch === "ي") {
+      out += "i";
+      continue;
+    }
+    if (ch === "ه" && i === core.length - 1 && core.length > 2) {
+      out += "a";
+      continue;
+    }
+    if (ch === "ع") {
+      if (i === 0) out += "a";
+      continue;
+    }
+    out += PHONETIC_ARABIC_CHARS[ch] ?? "";
+  }
+
+  const latin = out.toLowerCase().replace(/[^a-z]/g, "").replace(/^a+/, (m) => m.slice(0, 1));
+  return latin.length >= 2 ? latin : latin || "brand";
+}
+
+const ARABIC_SEGMENT_STOPWORDS = new Set([
+  "ال",
+  "مع",
+  "في",
+  "من",
+  "علي",
+  "الي",
+  "عن",
+  "او",
+  "بدون",
+  "ل",
+  "ب",
+]);
+
+/**
+ * Translate an Arabic / mixed Arabic-Latin query in ORIGINAL TOKEN ORDER.
+ * Multi-word dictionary phrases (up to 3 words) match before single tokens;
+ * Latin tokens are preserved verbatim; unknown Arabic words use local phonetic
+ * transliteration (never a network call). Output elements may be multi-word
+ * English phrases ("washing machine", "black shark").
+ */
+export function translateArabicSegmentsInOrder(text: string): string[] {
+  const rawTokens = String(text ?? "")
+    .split(/\s+/)
+    .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter(Boolean);
+  const out: string[] = [];
+
+  for (let i = 0; i < rawTokens.length; i++) {
+    const token = rawTokens[i];
+    if (!ARABIC_RE.test(token)) {
+      out.push(token.toLowerCase());
+      continue;
+    }
+
+    let matchedWidth = 0;
+    let matchedValue = "";
+    for (const width of [3, 2, 1]) {
+      const slice = rawTokens.slice(i, i + width);
+      if (slice.length < width) continue;
+      if (!slice.every((part) => ARABIC_RE.test(part))) continue;
+      const phraseKey = normalizeArabicSearch(slice.join(" "));
+      if (!phraseKey) continue;
+      const values = DICTIONARY.get(phraseKey);
+      if (values && values.length > 0) {
+        matchedWidth = width;
+        matchedValue = values[0];
+        break;
+      }
+    }
+
+    if (matchedWidth > 0) {
+      out.push(matchedValue);
+      i += matchedWidth - 1;
+      continue;
+    }
+
+    const normalized = normalizeArabicSearch(token);
+    if (!normalized || ARABIC_SEGMENT_STOPWORDS.has(normalized)) continue;
+    const phonetic = transliterateArabicWord(token);
+    if (phonetic) out.push(phonetic);
+  }
+
+  return out;
 }
 
 const DYNAMIC_CACHE = new Map<string, { values: string[]; expiresAt: number }>();

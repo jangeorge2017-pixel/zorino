@@ -3,7 +3,10 @@
  * Arabic detection + local dictionary + lightweight API fallback.
  */
 
-import { getArabicSearchExpansionSync } from "@/lib/search/arabic-search-dictionary";
+import {
+  getArabicSearchExpansionSync,
+  translateArabicSegmentsInOrder,
+} from "@/lib/search/arabic-search-dictionary";
 import {
   readBoundedCacheEntry,
   setBoundedCacheEntry,
@@ -158,6 +161,8 @@ export async function translateWithCache(
 }
 
 function localArabicToEnglish(text: string): string | null {
+  const ordered = translateArabicSegmentsInOrder(text).join(" ").trim();
+  if (ordered && !isArabic(ordered)) return ordered;
   const expansion = getArabicSearchExpansionSync(text);
   const picked = expansion.english.find((v) => v.trim().split(/\s+/).length > 1) ?? expansion.english[0];
   return picked ? picked.trim() : null;

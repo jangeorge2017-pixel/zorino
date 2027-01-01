@@ -1,4 +1,7 @@
-import { expandArabicSearchQuery } from "@/lib/search/arabic-search-dictionary";
+import {
+  expandArabicSearchQuery,
+  translateArabicSegmentsInOrder,
+} from "@/lib/search/arabic-search-dictionary";
 import { detectAndTranslateArabic } from "@/lib/search/translation";
 
 /**
@@ -87,6 +90,8 @@ function selectPrimarySearchPhrase(
   expansionEnglish: readonly string[],
   arabicFallback: string,
 ): string {
+  const ordered = translateArabicSegmentsInOrder(sourceQuery).join(" ").trim();
+  if (ordered && !ARABIC_SCRIPT_RE.test(ordered)) return ordered;
   if (!ARABIC_SCRIPT_RE.test(translatedQuery)) return translatedQuery;
   // Latin tokens the shopper actually typed (mixed queries keep them verbatim:
   // brand names, series, model numbers like "Infinix Note 30", "S24 Ultra").

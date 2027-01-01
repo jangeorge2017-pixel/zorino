@@ -7,6 +7,12 @@ import {
   type ProductMatchTier,
 } from "@/lib/search/relevance";
 import { normalizeRawListing } from "@/lib/search/normalization";
+import {
+  analyzeBrandSeriesLock,
+  brandLockTitleRank,
+  isGenuineLockedDeviceTitle,
+  passesBrandLockFilter,
+} from "@/lib/search/brand-lock";
 import type {
   NormalizedSearchListing,
   RawProviderListing,
@@ -106,8 +112,39 @@ export function isComparablyRelevant(
  */
 export function rankRawListings(
   listings: RawProviderListing[],
-  query: string
+  query: string,
+  options?: { originalQuery?: string }
 ): NormalizedSearchListing[] {
+  const lock = analyzeBrandSeriesLock(options?.originalQuery, query);
+  if (lock.hasLock) {
+    return listings
+      .filter((raw) => passesBrandLockFilter(raw.title, lock))
+      .map((raw, index) => {
+        const lockRank = brandLockTitleRank(raw.title, lock);
+        const genuine = isGenuineLockedDeviceTitle(raw.title, lock);
+        const tier: ProductMatchTier = lock.wantsCase
+          ? lockRank === 0
+            ? "exact"
+            : lockRank === 1
+              ? "model"
+              : "accessory"
+          : lock.phoneContext
+            ? genuine
+              ? "exact"
+              : "brand"
+            : "brand";
+        const isDevice = lock.wantsCase ? lockRank === 1 : genuine;
+        const baseScore =
+          lockRank === 0 ? 30000 : lockRank === 1 ? 20000 : lock.phoneContext ? 15000 : 10000;
+        return normalizeRawListing(raw, {
+          score: baseScore - index,
+          tier,
+          isDevice,
+        });
+      })
+      .sort(compareByRelevanceThenQuality);
+  }
+
   const { MIN_DEVICES_BEFORE_ACCESSORIES } = SEARCH_ENGINE_DEFAULTS;
   const wantsAccessory = queryWantsAccessory(query);
   const strictIntent = analyzeStrictIntent(query);

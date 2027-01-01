@@ -50,6 +50,11 @@ import {
 import type { SearchResultItem } from "@/lib/data/homepage";
 import type { CurrencyCode } from "@/lib/international/config";
 import { isValidProductDestinationUrl } from "@/lib/affiliate/product-url";
+import {
+  analyzeBrandSeriesLock,
+  brandLockTitleRank,
+  passesBrandLockFilter,
+} from "@/lib/search/brand-lock";
 
 export type GlobalSearchOptions = {
   limit?: number;
@@ -731,6 +736,7 @@ export async function searchProducts(
   const activeCurrency: CurrencyCode = options?.activeCurrency ?? "USD";
   const useFuzzyMatch = options?.useFuzzyMatch === true;
   const originalQuery = options?.originalQuery?.trim();
+  const lock = analyzeBrandSeriesLock(originalQuery, trimmed);
   // Separate cache namespaces per mode + sort so a price-sorted pool can never
   // be served to (or evict) the relevance pool for the same query. The ACTIVE
   // currency is part of the key too: the strict device floor lives in the
@@ -764,6 +770,7 @@ export async function searchProducts(
       ? FAMILY_RETRIEVAL_KEYWORDS[intentForSearch.family]
       : undefined;
   const canonicalFamilyKeyword =
+    !lock.hasLock &&
     familyRetrievalForSearch &&
     familyRetrievalForSearch.toLowerCase() !== trimmed.toLowerCase()
       ? familyRetrievalForSearch
@@ -900,14 +907,16 @@ export async function searchProducts(
   const imageSafePool = [...allRaw, ...dbAsRaw].filter((listing) =>
     isUsableRemoteProductImageUrl(listing.imageUrl),
   );
-  const rawPoolForDeviceIntent = deviceIntent
+  const rawPoolForDeviceIntent = deviceIntent && !lock.hasLock
     ? enforceVolumeBackedDevicePool(imageSafePool, trimmed, activeCurrency)
-    : imageSafePool;
+    : lock.hasLock
+      ? imageSafePool.filter((listing) => passesBrandLockFilter(listing.title, lock))
+      : imageSafePool;
   const assembled = assembleProductionSearchResults(
     rawPoolForDeviceIntent,
     trimmed,
     capped,
-    { sortBy },
+    { sortBy, originalQuery },
   );
 
   // Restore original imported-row identity so Compare Prices / PDP / affiliate
@@ -932,7 +941,7 @@ export async function searchProducts(
   // semantics are untouched. Homepage / Compare Prices never pass the flag,
   // so their pools stay byte-identical.
   const composed =
-    optimizeForDeviceIntent && sortBy !== "price"
+    optimizeForDeviceIntent && sortBy !== "price" && !lock.hasLock
       ? composeSearchPageOne(mixed, trimmed)
       : mixed;
 
@@ -967,10 +976,12 @@ export async function searchProducts(
   // 12-slot diversity window (diversifyTopViewport) AND the hard 60% viewport
   // cap â€” a marketplace that genuinely holds the cheapest inventory can never
   // monopolize more than 60% of a page window.
-  const viewportCapped = enforceViewportSingleSourceCap<SearchResultItem>(
-    guarded,
-    (item) => item.storeSlug || item.store,
-  );
+  const viewportCapped = lock.hasLock
+    ? guarded
+    : enforceViewportSingleSourceCap<SearchResultItem>(
+        guarded,
+        (item) => item.storeSlug || item.store,
+      );
 
   const mixedHead = guarded.slice(0, SEARCH_ENGINE_DEFAULTS.PAGE_SIZE);
   const composedHead = composed.slice(0, SEARCH_ENGINE_DEFAULTS.PAGE_SIZE);
@@ -979,11 +990,12 @@ export async function searchProducts(
       (item.storeSlug || item.store || "unknown").trim().toLowerCase(),
     ),
   ).size;
-  const perStoreCap =
-    !deviceIntent && distinctStoreCount > 1
+  const perStoreCap = lock.hasLock
+    ? Math.max(viewportCapped.length, 1)
+    : !deviceIntent && distinctStoreCount > 1
       ? Math.max(MAX_PRODUCTS_PER_STORE, SEARCH_BROAD_MAX_PRODUCTS_PER_STORE)
       : MAX_PRODUCTS_PER_STORE;
-  const interleaved = interleaveByStore(
+  const interleavedRaw = interleaveByStore(
     viewportCapped,
     (item) => item.storeSlug || item.store || "unknown",
     perStoreCap,
@@ -999,6 +1011,19 @@ export async function searchProducts(
         isUsableRemoteProductImageUrl(item.imageSrc) &&
         isValidProductDestinationUrl(item.affiliateUrl),
     );
+  const interleaved = lock.hasLock
+    ? interleavedRaw
+        .filter((item) => passesBrandLockFilter(item.name, lock))
+        .map((item, index) => ({ item, index }))
+        .sort((a, b) => {
+          if (sortBy === "price") return a.index - b.index;
+          const diff =
+            brandLockTitleRank(a.item.name, lock) -
+            brandLockTitleRank(b.item.name, lock);
+          return diff !== 0 ? diff : a.index - b.index;
+        })
+        .map(({ item }) => item)
+    : interleavedRaw;
 
   const cappedHead = interleaved.slice(0, SEARCH_ENGINE_DEFAULTS.PAGE_SIZE);
   const summarize = (items: SearchResultItem[]): string =>
@@ -1163,7 +1188,8 @@ export async function searchProductsPaged(
   const searchCurrency = options?.activeCurrency ?? "USD";
   const useFuzzyMatch = options?.useFuzzyMatch === true;
   const originalQuery = options?.originalQuery?.trim();
-  const deviceLeg = deviceIntent
+  const lock = analyzeBrandSeriesLock(originalQuery, trimmed);
+  const deviceLeg = deviceIntent && !lock.hasLock
     ? { query: trimmed, activeCurrency: searchCurrency, originalQuery }
     : undefined;
 
@@ -1242,17 +1268,29 @@ export async function searchProductsPaged(
   // and would otherwise re-import accessory/junk rows on a device query. The
   // device legs already guard their deep window, so this stays an idempotent
   // last-line filter for the non-device tail.
-  const tailItems = deviceIntent
-    ? dbPage.items.filter((item) =>
-        passesStrictDeviceGuard(
-          item.name,
-          item.price,
-          trimmed,
-          item.currency,
-          searchCurrency,
-        ),
-      )
-    : dbPage.items;
+  const tailItems = lock.hasLock
+    ? dbPage.items
+        .filter((item) => passesBrandLockFilter(item.name, lock))
+        .map((item, index) => ({ item, index }))
+        .sort((a, b) => {
+          if (options?.sortBy === "price") return a.index - b.index;
+          const diff =
+            brandLockTitleRank(a.item.name, lock) -
+            brandLockTitleRank(b.item.name, lock);
+          return diff !== 0 ? diff : a.index - b.index;
+        })
+        .map(({ item }) => item)
+    : deviceIntent
+      ? dbPage.items.filter((item) =>
+          passesStrictDeviceGuard(
+            item.name,
+            item.price,
+            trimmed,
+            item.currency,
+            searchCurrency,
+          ),
+        )
+      : dbPage.items;
 
   // Prefer the truthful DB count; if only the paged leg succeeded, trust its
   // exact count; otherwise the pool length keeps the historical behaviour.

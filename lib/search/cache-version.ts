@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { supabaseUrl } from "@/lib/supabase/config";
 
-const FALLBACK_VERSION = "v6";
+const FALLBACK_VERSION = "v7";
 const FALLBACK_CATALOG_FINGERPRINT = "catalog:0:none:none";
 const CHECK_INTERVAL_MS = 60_000;
 
@@ -85,7 +85,7 @@ export function getSearchCacheVersion(): string {
       pendingRefresh = null;
     });
   }
-  return `${currentVersion}|${currentCatalogFingerprint}`;
+  return `${currentVersion}|${currentCatalogFingerprint}|brand-lock-1`;
 }
 
 export async function refreshSearchCacheVersion(): Promise<string> {
@@ -96,5 +96,5 @@ export async function refreshSearchCacheVersion(): Promise<string> {
   });
   pendingRefresh = refresh;
   await refresh;
-  return `${currentVersion}|${currentCatalogFingerprint}`;
+  return `${currentVersion}|${currentCatalogFingerprint}|brand-lock-1`;
 }

@@ -36,8 +36,15 @@ import {
   escapeRegexToken,
   querySearchTokens,
   strictQueryTokenGroups,
+  buildBrandLockOrFilter,
   type StrictTokenGroup,
 } from "@/lib/integration/word-match-filter";
+import {
+  analyzeBrandSeriesLock,
+  brandLockTitleRank,
+  passesBrandLockFilter,
+  type BrandSeriesLock,
+} from "@/lib/search/brand-lock";
 import { balanceFlatMarketplaceList } from "@/lib/search/marketplace-balance";
 import {
   cleanSearchableText,
@@ -549,7 +556,7 @@ type LowestPriceRow = {
 /** Infer a useful category from the product name when the DB stores "general". */
 function inferCategoryFromName(name: string): string {
   const lower = name.toLowerCase();
-  if (/\b(phone|iphone|samsung|galaxy|xiaomi|redmi|oppo|vivo|oneplus|pixel)\b/.test(lower)) return "phones";
+  if (/\b(phone|iphone|samsung|galaxy|xiaomi|redmi|oppo|vivo|oneplus|pixel|infinix|tecno)\b/.test(lower)) return "phones";
   if (/\b(laptop|macbook|notebook|chromebook|thinkpad|surface|dell|hp pavilion)\b/.test(lower)) return "laptops";
   if (/\b(console|playstation|xbox|nintendo|gaming|controller|ps5|ps4|steam deck)\b/.test(lower)) return "gaming";
   if (/\b(tv|television|monitor|display|4k|oled|qled|hisense|tcl)\b/.test(lower)) return "tvs";
@@ -1002,6 +1009,7 @@ export function setSupabaseAnonClientForTests(
 ): void {
   supabaseClientFactoryForTests = factory;
   searchResultCacheEpoch += 1;
+  lockRowsCache.clear();
 }
 
 /** Test-only: inject a fake merged-catalog fallback count source. */
@@ -1042,6 +1050,7 @@ export function setCatalogCountSourceForTests(source: {
 export function resetRealCatalogProductCountForTests(): void {
   supabaseClientFactoryForTests = null;
   searchResultCacheEpoch += 1;
+  lockRowsCache.clear();
   catalogFallbackCountForTests = null;
   productCountWriterForTests = null;
   productCountReaderForTests = null;
@@ -1456,6 +1465,127 @@ function rowToSearchResultItem(row: LowestPriceRow): SearchResultItem {
   return { ...item, productCard: toProductCard(item) ?? undefined };
 }
 
+const BRAND_LOCK_ROW_SELECT =
+  "id, product_id, product_name, product_slug, image_url, emoji, lowest_price, original_price, discount_percent, store_name, provider, affiliate_url, external_url, country_code, currency";
+const LOCK_ROWS_CACHE_TTL_MS = 60_000;
+const LOCK_ROWS_CACHE_MAX_ENTRIES = 60;
+const lockRowsCache = new Map<string, { rows: LowestPriceRow[]; expiresAt: number }>();
+const lockRowsInFlight = new Map<string, Promise<LowestPriceRow[]>>();
+
+/**
+ * Shared deep-window loader for brand-locked queries. SQL prefilters with ONE
+ * `.or(and(or(brand),or(series)))` (chained `.or()` calls overwrite each other in
+ * PostgREST), then JS applies `passesBrandLockFilter` and stable
+ * `brandLockTitleRank` ordering across the ENTIRE deep window so a case-word
+ * bundle ranked beyond the discount head (e.g. #17) is never lost.
+ */
+async function loadBrandLockedRowsFromDatabase(
+  supabase: SupabaseDb,
+  lock: BrandSeriesLock,
+  options?: { providers?: readonly string[] },
+): Promise<LowestPriceRow[]> {
+  const providerScope = options?.providers?.length ? [...options.providers].sort().join(",") : "*";
+  const cacheKey = [
+    getSearchCacheVersion(),
+    String(searchResultCacheEpoch),
+    lock.brandIds.slice().sort().join("+"),
+    lock.seriesTokens.slice().sort().join("+"),
+    lock.wantsCase ? "case" : "device",
+    providerScope,
+  ].join("|");
+
+  const cached = lockRowsCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) return cached.rows;
+  const existingInFlight = lockRowsInFlight.get(cacheKey);
+  if (existingInFlight) return existingInFlight;
+
+  const task = (async () => {
+    const orFilter = buildBrandLockOrFilter(lock, "product_name");
+    if (!orFilter) return [];
+    let selected = withHttpsImageFilter(
+      db(supabase)
+        .from("lowest_prices_today")
+        .select(BRAND_LOCK_ROW_SELECT)
+        .or(orFilter)
+        .in("country_code", [...CATALOG_COUNTRIES])
+        .in("currency", [...CATALOG_CURRENCIES])
+        .not("image_url", "is", null)
+        .neq("image_url", ""),
+    );
+    if (options?.providers && options.providers.length > 0) {
+      selected = selected.in("provider", [...options.providers]);
+    }
+    const ordered = selected
+      .order("discount_percent", { ascending: false })
+      .order("lowest_price", { ascending: true })
+      .order("id", { ascending: true });
+
+    let rawRows: LowestPriceRow[];
+    if (typeof (ordered as { range?: unknown }).range === "function") {
+      rawRows = await loadDeviceTailRows(ordered);
+    } else {
+      const resolved = (await ordered) as
+        | { data?: LowestPriceRow[] | null; error?: unknown }
+        | LowestPriceRow[]
+        | null;
+      const data = Array.isArray(resolved) ? resolved : resolved?.data ?? null;
+      rawRows = Array.isArray(data) ? data : [];
+    }
+    if (rawRows.length === 0) return [];
+
+    const seenProductIds = new Set<string>();
+    const filtered: LowestPriceRow[] = [];
+    for (const row of rawRows) {
+      if (!row.product_name || !row.image_url) continue;
+      if (!isUsableRemoteProductImageUrl(row.image_url)) continue;
+      if (!hasUsableRowDestination(row)) continue;
+      if (seenProductIds.has(row.product_id)) continue;
+      if (!passesBrandLockFilter(row.product_name, lock)) continue;
+      seenProductIds.add(row.product_id);
+      filtered.push(row);
+    }
+
+    const orderedRows = filtered
+      .map((row, index) => ({ row, index }))
+      .sort((a, b) => {
+        const diff =
+          brandLockTitleRank(a.row.product_name, lock) -
+          brandLockTitleRank(b.row.product_name, lock);
+        return diff !== 0 ? diff : a.index - b.index;
+      })
+      .map(({ row }) => row);
+
+    setBoundedCacheEntry(
+      lockRowsCache,
+      cacheKey,
+      { rows: orderedRows, expiresAt: Date.now() + LOCK_ROWS_CACHE_TTL_MS },
+      LOCK_ROWS_CACHE_MAX_ENTRIES,
+    );
+    return orderedRows;
+  })();
+
+  lockRowsInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    if (lockRowsInFlight.get(cacheKey) === task) lockRowsInFlight.delete(cacheKey);
+  }
+}
+
+async function loadBrandLockedCountFromDatabase(
+  query: string,
+  originalQuery?: string,
+): Promise<number> {
+  const lock = analyzeBrandSeriesLock(originalQuery, query);
+  if (!lock.hasLock) return 0;
+  const supabase = supabaseClientFactoryForTests
+    ? supabaseClientFactoryForTests()
+    : createSupabaseAnonClient();
+  if (!supabase) return 0;
+  const rows = await loadBrandLockedRowsFromDatabase(supabase, lock);
+  return rows.length;
+}
+
 /**
  * Family-breadth DB supplement for the Device-intent Search fan-out.
  * Sibling of `getSearchResultsFromDatabase` (same real-merchant breadth pool,
@@ -1551,6 +1681,14 @@ export async function getSyncedStoreResultsFromDatabase(
       ? supabaseClientFactoryForTests()
       : createSupabaseAnonClient();
     if (!supabase) return [];
+
+    const lock = analyzeBrandSeriesLock(originalQuery, query);
+    if (lock.hasLock) {
+      const lockedRows = await loadBrandLockedRowsFromDatabase(supabase, lock, { providers });
+      return lockedRows
+        .slice(0, limit)
+        .map((row) => rowToSearchResultItem(row));
+    }
 
     const groups = strictTitleTokenGroups(query, originalQuery);
     const filters = relaxedCandidateFiltersForGroups(groups);
@@ -1692,6 +1830,31 @@ export async function getPerStoreSearchSlicesFromDatabase(
       : createSupabaseAnonClient();
     if (!supabase) return new Map();
 
+    const lock = analyzeBrandSeriesLock(originalQuery, query);
+    if (lock.hasLock) {
+      const entries = await Promise.all(
+        cleanProviders.map(async (provider): Promise<[string, SearchResultItem[]]> => {
+          const providerVariants = PER_STORE_PROVIDER_VARIANTS[provider] ?? [provider];
+          try {
+            const rows = await loadBrandLockedRowsFromDatabase(supabase, lock, {
+              providers: providerVariants,
+            });
+            return [
+              provider,
+              rows.slice(0, safeLimit).map((row) => rowToSearchResultItem(row)),
+            ] as const;
+          } catch {
+            return [provider, []] as const;
+          }
+        }),
+      );
+      const slices = new Map<string, SearchResultItem[]>();
+      for (const [provider, items] of entries) {
+        if (items.length > 0) slices.set(provider, items);
+      }
+      return slices;
+    }
+
     const groups = strictTitleTokenGroups(query, originalQuery);
     const filters = relaxedCandidateFiltersForGroups(groups);
     const categoryIds = await categoryProductIdOrFilter(supabase, [query, originalQuery], safeLimit);
@@ -1797,6 +1960,7 @@ function searchResultCacheKey(
 /** Test hook - clears the in-memory search result cache between tests. */
 export function resetSearchResultCacheForTests(): void {
   searchResultCache.clear();
+  lockRowsCache.clear();
 }
 
 async function loadSearchCandidatePool(
@@ -1852,6 +2016,22 @@ async function loadSearchResultsFromDatabase(
     ? supabaseClientFactoryForTests()
     : createSupabaseAnonClient();
   if (!supabase) return [];
+
+  const lock = analyzeBrandSeriesLock(originalQuery, query);
+  if (lock.hasLock) {
+    const lockedRows = await loadBrandLockedRowsFromDatabase(supabase, lock);
+    const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 24;
+    const finalResults = lockedRows
+      .slice(0, safeLimit)
+      .map((row) => rowToSearchResultItem(row));
+    setBoundedCacheEntry(
+      searchResultCache,
+      cacheKey,
+      { items: finalResults, expiresAt: Date.now() + SEARCH_RESULT_CACHE_TTL_MS },
+      SEARCH_RESULT_CACHE_MAX_ENTRIES,
+    );
+    return finalResults;
+  }
 
   // Canonical-token matching: normalized, noise-stripped, Arabic-folded,
   // plural/variant-expanded tokens. Strict AND first for precision; when that
@@ -2136,6 +2316,26 @@ export async function countSearchResultsFromDatabase(
     originalQuery?: string;
   },
 ): Promise<number> {
+  if (analyzeBrandSeriesLock(options?.originalQuery, query).hasLock) {
+    const deadline = options?.timeoutMs;
+    if (!deadline || deadline <= 0) {
+      return loadBrandLockedCountFromDatabase(query, options?.originalQuery);
+    }
+    return new Promise<number>((resolve) => {
+      const timer = setTimeout(() => resolve(0), deadline);
+      loadBrandLockedCountFromDatabase(query, options?.originalQuery).then(
+        (count) => {
+          clearTimeout(timer);
+          resolve(count);
+        },
+        () => {
+          clearTimeout(timer);
+          resolve(0);
+        },
+      );
+    });
+  }
+
   if (options?.device) {
     const device = options.device;
     const deadline = options.timeoutMs;
@@ -2182,6 +2382,9 @@ async function loadSearchResultsCountFromDatabase(
   query: string,
   originalQuery?: string,
 ): Promise<number> {
+  if (analyzeBrandSeriesLock(originalQuery, query).hasLock) {
+    return loadBrandLockedCountFromDatabase(query, originalQuery);
+  }
   const supabase = supabaseClientFactoryForTests
     ? supabaseClientFactoryForTests()
     : createSupabaseAnonClient();
@@ -2287,6 +2490,24 @@ async function loadSearchResultsFromDatabasePaged(
     ? supabaseClientFactoryForTests()
     : createSupabaseAnonClient();
   if (!supabase) return { items: [], total: 0 };
+
+  const lock = analyzeBrandSeriesLock(originalQuery ?? device?.originalQuery, query);
+  if (lock.hasLock) {
+    const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+    const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1;
+    const lockedRows = await loadBrandLockedRowsFromDatabase(supabase, lock);
+    const excluded = new Set(
+      (excludeProductIds ?? []).filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+      ),
+    );
+    const remaining = lockedRows.filter((row) => !excluded.has(row.product_id));
+    const start = Math.min(remaining.length, safeOffset);
+    return {
+      items: remaining.slice(start, start + safeLimit).map((row) => rowToSearchResultItem(row)),
+      total: remaining.length,
+    };
+  }
 
   const words = combinedSearchTokens(query, originalQuery, device?.originalQuery);
   if (words.length === 0) return { items: [], total: 0 };

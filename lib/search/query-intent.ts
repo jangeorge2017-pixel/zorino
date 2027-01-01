@@ -97,7 +97,7 @@ const FAMILY_SIGNALS: ReadonlyArray<{ family: ProductFamily; re: RegExp }> = [
   { family: "audio", re: /\b(airpods?|earbuds?|earphones?|headphones?|headsets?)\b/i },
   {
     family: "phone",
-    re: /\b(iphones?|smartphones?|cell\s?phones?|mobile\s+phones?|galax(?:y|ies)|samsung|pixel|oneplus|one\s+plus|xiaomi|redmi|poco|huawei|honor|oppo|vivo|realme|motorola|nokia|fold|flip|phones?)\b/i,
+    re: /\b(iphones?|smartphones?|cell\s?phones?|mobile\s+phones?|galax(?:y|ies)|samsung|pixel|oneplus|one\s+plus|xiaomi|redmi|poco|huawei|honor|oppo|vivo|realme|motorola|nokia|infinix|tecno|fold|flip|phones?)\b/i,
   },
 ];
 
@@ -168,13 +168,18 @@ export const ARABIC_FAMILY_SIGNALS: ReadonlyArray<{
       "ريلمي",
       "نوكيا",
       "ون بلس",
+      "انفنكس",
+      "انفنيكس",
+      "انفينكس",
+      "تكنو",
+      "تيكنو",
     ],
   },
 ];
 
 /** Bare brand tokens that name no product by themselves. */
 const BRAND_ONLY_RE =
-  /^(apple|samsung|sony|xiaomi|redmi|poco|google|pixel|oneplus|huawei|honor|oppo|vivo|realme|motorola|nokia|nvidia|geforce|asus|acer|lenovo|dell|hp|msi)$/i;
+  /^(apple|samsung|sony|xiaomi|redmi|poco|google|pixel|oneplus|huawei|honor|oppo|vivo|realme|motorola|nokia|infinix|tecno|nvidia|geforce|asus|acer|lenovo|dell|hp|msi)$/i;
 
 /**
  * Bare Arabic brand tokens that name no product by themselves. Mirrors the
@@ -182,7 +187,7 @@ const BRAND_ONLY_RE =
  * the strict guard only ever engages for genuine device intent.
  */
 const ARABIC_BRAND_ONLY_RE =
-  /^(سامسونج|شاومي|هواوي|بيكسل|ريدمي|بوكو|ون بلس|اوبو|فيفو|ريلمي|نوكيا|هونر|انفنيكس|تكنو)$/;
+  /^(سامسونج|شاومي|هواوي|بيكسل|ريدمي|بوكو|ون بلس|اوبو|فيفو|ريلمي|نوكيا|هونر|انفنكس|انفنيكس|انفينكس|تكنو)$/;
 
 /**
  * Noise-aware parsing surface for a raw query: NFC, Latin + Arabic fold,

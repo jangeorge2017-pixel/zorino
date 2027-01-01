@@ -24,7 +24,11 @@
  * broad substring matching instead of word-boundary matching).
  */
 
-import { getArabicSearchExpansionSync } from "@/lib/search/arabic-search-dictionary";
+import { arabicTokenEnglishValues } from "@/lib/search/arabic-search-dictionary";
+import {
+  brandLockSqlValues,
+  type BrandSeriesLock,
+} from "@/lib/search/brand-lock";
 import { cleanSearchableText } from "@/lib/search/text-normalization";
 import {
   expandQueryToken,
@@ -115,9 +119,26 @@ export function querySearchTokens(query: string): string[] {
 
 /** Canonical token → every regex alternation for that token. */
 export function queryTokenGroups(query: string): Array<{ token: string; variants: string[] }> {
-  const groups = tokenize(query).map((token) => {
+  return tokenize(query).map((token) => {
+    const isArabicToken = /[\u0600-\u06FF]/.test(token);
     const variants = new Set<string>();
     variants.add(token);
+    if (isArabicToken) {
+      for (const alias of BILINGUAL_SEARCH_ALIASES[token] ?? []) {
+        for (const aliasToken of tokenize(alias)) {
+          variants.add(aliasToken);
+          for (const v of expandQueryToken(aliasToken)) variants.add(v);
+        }
+      }
+      for (const term of arabicTokenEnglishValues(token)) {
+        const full = cleanSearchableText(term);
+        if (full) variants.add(full);
+        for (const word of tokenize(term)) {
+          variants.add(word);
+          for (const v of expandQueryToken(word)) variants.add(v);
+        }
+      }
+    }
     for (const spelling of arabicSpellingVariants(token)) {
       for (const v of expandQueryToken(spelling)) variants.add(v);
     }
@@ -128,34 +149,8 @@ export function queryTokenGroups(query: string): Array<{ token: string; variants
         for (const v of expandQueryToken(aliasToken)) variants.add(v);
       }
     }
-    return { token, variants: [...variants] };
+    return { token, variants: [...variants].slice(0, STRICT_GROUP_VARIANT_LIMIT) };
   });
-
-  const expansion = getArabicSearchExpansionSync(query);
-  // Fold dictionary/phrase expansions into existing token groups as OR variants.
-  // Never append as separate AND groups (that would require every synonym).
-  const GENERIC_EXPANSION_TOKENS = new Set(["machine", "device", "product", "item", "accessory", "accessories"]);
-  for (const term of expansion.english) {
-    const termTokens = tokenize(term);
-    if (termTokens.length === 0) continue;
-    const target = groups.find((g) => termTokens.includes(g.token) || g.variants.some((v) => termTokens.includes(v)));
-    const pushTo = target ?? (groups.length > 0 ? groups[0] : null);
-    if (!pushTo) continue;
-    if (termTokens.length > 1) pushTo.variants.push(cleanSearchableText(term));
-    for (const tk of termTokens) {
-      if (GENERIC_EXPANSION_TOKENS.has(tk)) continue;
-      if (!pushTo.variants.includes(tk)) pushTo.variants.push(tk);
-    }
-  }
-  for (const term of expansion.arabic) {
-    for (const token of tokenize(term)) {
-      const target = groups.find((g) => g.token === token || g.variants.includes(token));
-      if (target) continue;
-      if (groups.length > 0) groups[0].variants.push(token);
-    }
-  }
-
-  return groups.map((g) => ({ token: g.token, variants: [...new Set(g.variants)].slice(0, STRICT_GROUP_VARIANT_LIMIT) }));
 }
 
 export type StrictTokenGroup = {
@@ -251,9 +246,67 @@ export function buildNormalizedSearchOrFilter(query: string): string {
  * the `\m()\M` regex form, so the local Supabase lane stays fast on Render.
  */
 export function buildIndexedSearchOrFilter(query: string): string {
-  const tokens = [...new Set(queryTokenGroups(query).map((group) => group.token))];
-  if (tokens.length === 0) return "";
-  return tokens.map(buildIlikeClause).join(",");
+  const clauses: string[] = [];
+  const seen = new Set<string>();
+  for (const group of queryTokenGroups(query)) {
+    const hasArabic =
+      /[\u0600-\u06FF]/.test(group.token) ||
+      group.variants.some((variant) => /[\u0600-\u06FF]/.test(variant));
+    const values = hasArabic
+      ? [group.token, ...group.variants.filter((variant) => !/\s/.test(variant.trim()))]
+      : [group.token];
+    for (const rawValue of values) {
+      const value = rawValue.trim();
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      clauses.push(buildIlikeClause(value));
+      if (clauses.length >= STRICT_GROUP_VARIANT_LIMIT) return clauses.join(",");
+    }
+  }
+  return clauses.join(",");
+}
+
+export function buildColumnValuesOrFilter(
+  column: string,
+  values: readonly string[],
+  limit = STRICT_GROUP_VARIANT_LIMIT,
+): string {
+  const clauses: string[] = [];
+  const seen = new Set<string>();
+  for (const rawValue of values) {
+    const value = rawValue.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    clauses.push(buildColumnIlikeClause(column, value));
+    if (clauses.length >= limit) break;
+  }
+  if (clauses.length === 0) return "";
+  return clauses.length === 1 ? clauses[0]! : `or(${clauses.join(",")})`;
+}
+
+/**
+ * Flat comma-separated brand-only PostgREST OR clauses for a brand/series lock.
+ * Passed to ONE `.or(...)` call so PostgREST never overwrites chained `.or()`
+ * calls, and kept flat (`col.ilike."%brand%",...`) with no nested `and()`/`or()`
+ * wrappers so SQL prefilters only on the distinctive brand token while JS applies
+ * `passesBrandLockFilter` for the exact brand + series + product-type lock.
+ */
+export function buildBrandLockOrFilter(
+  lock: BrandSeriesLock,
+  column = "product_name",
+): string {
+  if (!lock.hasLock) return "";
+  const { brandValues } = brandLockSqlValues(lock);
+  const clauses: string[] = [];
+  const seen = new Set<string>();
+  for (const rawValue of brandValues) {
+    const value = rawValue.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    clauses.push(buildColumnIlikeClause(column, value));
+    if (clauses.length >= 64) break;
+  }
+  return clauses.join(",");
 }
 
 /**

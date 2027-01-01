@@ -57,6 +57,11 @@ import { recordProviderRun } from "@/lib/integration/provider-health";
 import { canonicalizeSearchListings } from "./core";
 import { isSurfaceEnabled } from "./feature";
 import { isWebSupabaseOnly } from "@/lib/sync/config";
+import {
+  analyzeBrandSeriesLock,
+  brandLockTitleRank,
+  passesBrandLockFilter,
+} from "@/lib/search/brand-lock";
 
 const SURFACE = "search" as const;
 
@@ -147,6 +152,7 @@ export function assembleCanonicalSearchPool(input: {
   limit: number;
   sortBy?: SearchSortMode;
   activeCurrency?: CurrencyCode;
+  originalQuery?: string;
 }): {
   items: SearchResultItem[];
   rejectedCount: number;
@@ -170,25 +176,32 @@ export function assembleCanonicalSearchPool(input: {
   // (query,capped,sort) where raw pool content is stable; accessory-intent
   // queries are untouched here.
   const deviceIntent = analyzeSearchQueryIntent(trimmed).kind === "device";
-  const relevantLive = filterStrictRelevantTitles(
-    input.liveListings,
-    [trimmed],
-    (item) => item.title,
-  );
-  const relevantDbItems = filterStrictRelevantTitles(
-    input.dbItems,
-    [trimmed],
-    (item) => item.name,
-  );
-  const rawLive = deviceIntent
+  const lock = analyzeBrandSeriesLock(input.originalQuery, trimmed);
+  const relevantLive = lock.hasLock
+    ? input.liveListings.filter((item) => passesBrandLockFilter(item.title, lock))
+    : filterStrictRelevantTitles(
+        input.liveListings,
+        [trimmed],
+        (item) => item.title,
+      );
+  const relevantDbItems = lock.hasLock
+    ? input.dbItems.filter((item) => passesBrandLockFilter(item.name, lock))
+    : filterStrictRelevantTitles(
+        input.dbItems,
+        [trimmed],
+        (item) => item.name,
+      );
+  const rawLive = deviceIntent && !lock.hasLock
     ? enforceStrictDevicePool(relevantLive, trimmed, activeCurrency)
     : relevantLive;
-  const strictDbItems = deviceIntent
+  const strictDbItems = deviceIntent && !lock.hasLock
     ? relevantDbItems.filter((item) =>
         passesStrictDeviceGuard(item.name, item.price, trimmed, item.currency, activeCurrency),
       )
     : relevantDbItems;
-  const ranked = rankRawListings(rawLive as NormalizedSearchListing[], trimmed);
+  const ranked = rankRawListings(rawLive as NormalizedSearchListing[], trimmed, {
+    originalQuery: input.originalQuery,
+  });
   const canonical = canonicalizeSearchListings(ranked);
 
   const activeProviderSet = new Set(input.activeProviders);
@@ -200,6 +213,7 @@ export function assembleCanonicalSearchPool(input: {
 
   const live = assembleProductionSearchResults(canonical.accepted, trimmed, capped, {
     ...(input.sortBy ? { sortBy: input.sortBy } : {}),
+    originalQuery: input.originalQuery,
   });
 
   const activeDb = strictDbItems.filter((item) => activeProviderSet.has(item.storeSlug));
@@ -285,10 +299,22 @@ export function assembleCanonicalSearchPool(input: {
   // present; surplus rows relocate to the pool tail (pure permutation). This
   // path is the non-price relevance branch (the price branch already returned
   // above), so the cap always applies — price mode keeps its strict order.
-  const items = enforceViewportSingleSourceCap<SearchResultItem>(
+  const viewportItems = enforceViewportSingleSourceCap<SearchResultItem>(
     guarded,
     (item) => item.storeSlug || item.store,
   );
+  const items = lock.hasLock
+    ? viewportItems
+        .filter((item) => passesBrandLockFilter(item.name, lock))
+        .map((item, index) => ({ item, index }))
+        .sort((a, b) => {
+          const diff =
+            brandLockTitleRank(a.item.name, lock) -
+            brandLockTitleRank(b.item.name, lock);
+          return diff !== 0 ? diff : a.index - b.index;
+        })
+        .map(({ item }) => item)
+    : viewportItems;
 
   return {
     items,
@@ -362,6 +388,7 @@ export async function canonicalSearchProducts(
       limit: capped,
       sortBy: sort,
       activeCurrency: guardCurrency,
+      originalQuery,
     });
 
     // Safety net: an empty canonical pool must never black-hole a query that
@@ -456,8 +483,13 @@ type PooledPageInput = {
 async function resolvePooledPagedResult(
   input: PooledPageInput,
 ): Promise<SearchPageResult> {
+  const lock = analyzeBrandSeriesLock(input.originalQuery, input.query);
   const dbCount = await input.dbCountPromise;
-  const total = dbCount > 0 ? dbCount : input.pool.length;
+  const total = lock.hasLock
+    ? Math.max(dbCount, input.pool.length)
+    : dbCount > 0
+      ? dbCount
+      : input.pool.length;
 
   if (input.offset + input.limit <= input.pool.length) {
     const page = sliceSearchPage(input.pool, input.offset, input.limit);
@@ -488,20 +520,27 @@ async function resolvePooledPagedResult(
     ),
   );
 
-  const tailItems = input.deviceIntent
-    ? dbPage.items.filter((item) =>
-        passesStrictDeviceGuard(
-          item.name,
-          item.price,
-          input.query,
-          item.currency,
-          input.guardCurrency,
-        ),
-      )
-    : dbPage.items;
+  const tailItems = lock.hasLock
+    ? dbPage.items.filter((item) => passesBrandLockFilter(item.name, lock))
+    : input.deviceIntent
+      ? dbPage.items.filter((item) =>
+          passesStrictDeviceGuard(
+            item.name,
+            item.price,
+            input.query,
+            item.currency,
+            input.guardCurrency,
+          ),
+        )
+      : dbPage.items;
 
-  const finalTotal =
-    total > 0 ? total : dbPage.total > 0 ? dbPage.total : input.pool.length;
+  const finalTotal = lock.hasLock
+    ? Math.max(total, dbPage.total > 0 ? dbPage.total : 0)
+    : total > 0
+      ? total
+      : dbPage.total > 0
+        ? dbPage.total
+        : input.pool.length;
 
   return {
     items: toDisplayCurrency(
@@ -555,7 +594,8 @@ export async function searchResultsPagedSurface(
     // (pool positions first, then the pool-excluded DB tail) so the cached
     // first page and later pages stay duplicate/gap-free.
     if (isPersistentSearchCacheEnabled()) {
-      const deviceIntent = analyzeSearchQueryIntent(trimmed).kind === "device";
+      const lock = analyzeBrandSeriesLock(originalQuery, trimmed);
+      const deviceIntent = analyzeSearchQueryIntent(trimmed).kind === "device" && !lock.hasLock;
       const deviceLeg = deviceIntent
         ? { query: trimmed, activeCurrency: guardCurrency, originalQuery }
         : undefined;
@@ -639,7 +679,8 @@ export async function searchResultsPagedSurface(
   // On a DEVICE query the count resolves the guard-passing universe instead of
   // the raw 120K accessory-inclusive match count (database-catalog device legs),
   // so `total`/`hasMore` describe the reachable genuine-device sequence.
-  const deviceIntent = analyzeSearchQueryIntent(trimmed).kind === "device";
+  const lock = analyzeBrandSeriesLock(originalQuery, trimmed);
+  const deviceIntent = analyzeSearchQueryIntent(trimmed).kind === "device" && !lock.hasLock;
   const deviceLeg = deviceIntent
     ? { query: trimmed, activeCurrency: guardCurrency, originalQuery }
     : undefined;
